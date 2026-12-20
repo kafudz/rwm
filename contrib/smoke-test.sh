@@ -42,6 +42,8 @@ trap cleanup EXIT INT TERM
 
 fail() {
     echo "smoke: FAIL: $1"
+    echo "--- smoke-wm log:"; cat /tmp/smoke-wm.log 2>/dev/null | head -20
+    echo "--- smoke-xvfb log:"; cat /tmp/smoke-xvfb.log 2>/dev/null | head -10
     exit 1
 }
 

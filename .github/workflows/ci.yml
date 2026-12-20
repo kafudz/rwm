@@ -89,7 +89,9 @@ jobs:
     needs: test
     steps:
       - uses: actions/checkout@v4
-      - run: pacman -Syu --noconfirm --needed rust xorg-server-xvfb xdotool xorg-xwininfo xorg-xprop xterm pam clang
+      # ttf-dejavu: the bare Arch image has no fonts, and rwm's bar needs
+      # fontdb to resolve a face at startup (same as the test job).
+      - run: pacman -Syu --noconfirm --needed rust xorg-server-xvfb xdotool xorg-xwininfo xorg-xprop xterm ttf-dejavu pam clang
       # A throwaway user lets the smoke test exercise a real unlock
       # (type the known password, press Enter) without touching any
       # developer account or burning faillock strikes on a laptop.
