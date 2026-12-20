@@ -22,6 +22,9 @@ if [ ! -x "$BIN" ]; then
 fi
 
 export DISPLAY=:98
+# Containers often lack USER; the locker (and other tools) rely on it.
+: "${USER:=$(id -un)}"
+export USER
 rm -f /tmp/.X98-lock
 Xvfb "$DISPLAY" -screen 0 1280x800x24 >/tmp/smoke-xvfb.log 2>&1 &
 XVFB_PID=$!
@@ -92,10 +95,18 @@ kill -0 "$WM_PID" 2>/dev/null || fail "WM died during workspace cycling"
 
 # A managed client appears and can be closed.
 if command -v xterm >/dev/null 2>&1; then
-    xterm -T smokewin -e sleep 15 >/dev/null 2>&1 &
+    xterm -T smokewin -e sleep 15 >/tmp/smoke-xterm.log 2>&1 &
     CLIENT_PID=$!
-    sleep 2
-    [ -n "$(win 'smokewin')" ] || fail "client window did not appear"
+    # Poll instead of a fixed sleep: cold containers map windows slowly.
+    tries=0
+    while [ -z "$(win 'smokewin')" ] && [ $tries -lt 20 ]; do
+        sleep 0.5
+        tries=$((tries + 1))
+    done
+    if [ -z "$(win 'smokewin')" ]; then
+        echo "--- smoke-xterm log:"; cat /tmp/smoke-xterm.log 2>/dev/null | head -10
+        fail "client window did not appear"
+    fi
     # Click-to-focus: clicking the client must make it the active window.
     SMOKEWIN=$(win 'smokewin')
     GEOM=$(xdotool getwindowgeometry "$SMOKEWIN" 2>/dev/null)
