@@ -89,7 +89,7 @@ jobs:
     needs: test
     steps:
       - uses: actions/checkout@v4
-      - run: pacman -Syu --noconfirm --needed rust xorg-server-xvfb xdotool x11-utils xterm pam clang
+      - run: pacman -Syu --noconfirm --needed rust xorg-server-xvfb xdotool xorg-xwininfo xorg-xprop xterm pam clang
       # A throwaway user lets the smoke test exercise a real unlock
       # (type the known password, press Enter) without touching any
       # developer account or burning faillock strikes on a laptop.
