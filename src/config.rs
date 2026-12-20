@@ -20,7 +20,7 @@ const fn rgb(r: u8, g: u8, b: u8) -> u32 {
 /// Reference display DPI (1.0x UI scale).
 pub const DEFAULT_DPI: f32 = 96.0;
 /// Reference bar height for the default typography and spacing.
-pub const BASE_BAR_HEIGHT: u32 = 34;
+pub const BASE_BAR_HEIGHT: u32 = 32;
 
 const GRAY1: u32 = rgb(0x12, 0x13, 0x14);
 const GRAY2: u32 = rgb(0x44, 0x44, 0x44);
@@ -443,10 +443,10 @@ pub const DEFAULT_CONFIG: Config = Config {
     dpi: DEFAULT_DPI,
     bar_height: BASE_BAR_HEIGHT,
     status_gap: 7,
-    font: "JetBrainsMono Nerd Font:size=14",
-    workspace_font: "JetBrainsMono Nerd Font:size=14",
+    font: "JetBrainsMono Nerd Font:size=16",
+    workspace_font: "JetBrainsMono Nerd Font:size=16",
     workspace_font_size: None,
-    layout_font: "JetBrainsMono Nerd Font:size=14",
+    layout_font: "JetBrainsMono Nerd Font:size=16",
     colors: Colors {
         norm_fg: GRAY3,
         norm_bg: GRAY1,
@@ -624,15 +624,15 @@ mod tests {
         assert_eq!(DEFAULT_CONFIG.bar_height, BASE_BAR_HEIGHT);
         assert_eq!(DEFAULT_CONFIG.master_factor, 0.50);
         assert_eq!(DEFAULT_CONFIG.refresh_rate, 60);
-        assert_eq!(DEFAULT_CONFIG.font, "JetBrainsMono Nerd Font:size=14");
+        assert_eq!(DEFAULT_CONFIG.font, "JetBrainsMono Nerd Font:size=16");
         assert_eq!(
             DEFAULT_CONFIG.workspace_font,
-            "JetBrainsMono Nerd Font:size=14"
+            "JetBrainsMono Nerd Font:size=16"
         );
         assert_eq!(DEFAULT_CONFIG.workspace_font_size, None);
         assert_eq!(
             DEFAULT_CONFIG.layout_font,
-            "JetBrainsMono Nerd Font:size=14"
+            "JetBrainsMono Nerd Font:size=16"
         );
         assert_eq!(DEFAULT_CONFIG.systray_icon_size, 14);
         const {
@@ -665,9 +665,9 @@ mod tests {
     fn bar_scale_tracks_height_and_handles_auto_height() {
         let mut config = DEFAULT_CONFIG;
         assert_eq!(config.bar_scale(), 1.0);
-        config.bar_height = 17;
+        config.bar_height = 16;
         assert_eq!(config.bar_scale(), 0.5);
-        config.bar_height = 68;
+        config.bar_height = 64;
         assert_eq!(config.bar_scale(), 2.0);
         config.bar_height = 0;
         assert_eq!(config.bar_scale(), 1.0);
