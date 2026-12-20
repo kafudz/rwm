@@ -25,9 +25,11 @@ impl Wm {
         let Some(compositor) = self.compositor.as_mut() else {
             return;
         };
-        if old.x != new.x || old.y != new.y {
-            compositor.move_window(window, new.x, new.y);
-        }
+        // Resize BEFORE moving: resize_window damages old-union-new at
+        // the entry's current (old) position. Moving first would shrink
+        // that union to the new neighbourhood and leave the strip the
+        // window vacated on its way (e.g. its old right border column
+        // after a centred toggle-float shrink) undamaged forever.
         if old.w != new.w || old.h != new.h || old_border != new_border {
             compositor.resize_window(
                 &self.conn,
@@ -36,6 +38,9 @@ impl Wm {
                 clamp_u16(new.h as i64),
                 new_border,
             );
+        }
+        if old.x != new.x || old.y != new.y {
+            compositor.move_window(window, new.x, new.y);
         }
     }
 

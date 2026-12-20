@@ -233,20 +233,33 @@ impl Wm {
     }
 
     /// Centre a freshly spawned floating window on its monitor. Restored
-    /// windows keep the geometry they were parked with.
+    /// windows keep the geometry they were parked with. Runs before the
+    /// first map, and the compositor is told about the move so its cached
+    /// entry (created by sync_tree) matches the server geometry and the
+    /// first frame damages the centred rect, not the spawn corner.
     fn center_new_floating(&mut self, window: Window, key: usize, mon_idx: usize) {
         if mon_idx >= self.monitors.len() {
             return;
         }
         let area = self.monitors[mon_idx].geometry;
-        let client = &mut self.clients[key];
-        if client.is_floating && !client.is_fullscreen && !self.restoring {
-            client.geom.x = (area.x + (area.w as i32 - client.geom.w as i32) / 2).max(area.x);
-            client.geom.y = (area.y + (area.h as i32 - client.geom.h as i32) / 2).max(area.y);
-            let (x, y) = (client.geom.x, client.geom.y);
-            self.conn
-                .configure_window(window, &ConfigureWindowAux::new().x(x).y(y))
-                .ok();
+        let (x, y) = {
+            let client = &self.clients[key];
+            if !client.is_floating || client.is_fullscreen || self.restoring {
+                return;
+            }
+            (
+                (area.x + (area.w as i32 - client.geom.w as i32) / 2).max(area.x),
+                (area.y + (area.h as i32 - client.geom.h as i32) / 2).max(area.y),
+            )
+        };
+        self.clients[key].geom.x = x;
+        self.clients[key].geom.y = y;
+        self.clients[key].remember_floating_geom();
+        self.conn
+            .configure_window(window, &ConfigureWindowAux::new().x(x).y(y))
+            .ok();
+        if let Some(compositor) = self.compositor.as_mut() {
+            compositor.move_window(window, x, y);
         }
     }
 

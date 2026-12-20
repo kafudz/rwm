@@ -281,7 +281,13 @@ impl Compositor {
         Ok(())
     }
 
-    /// Composite every visible window intersecting the frame region.
+    /// Composite every visible window intersecting the frame region, in
+    /// full. The destination picture clip (set by the caller to the frame
+    /// rects) is what limits the actual pixels written, so repainting a
+    /// window's whole surface is safe — and necessary: a window whose
+    /// pixmap still holds stale texels (retained across a resize under
+    /// Forget gravity, before the client repaints) must not leave those
+    /// texels in place just because damage covered only part of it.
     /// Returns `(missing_surface, geometry_repaired)`: a window whose
     /// surface could not be named, and a window whose pixmap size disagreed
     /// with the cached geometry (the frame must be abandoned and retried

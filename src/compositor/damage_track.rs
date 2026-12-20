@@ -239,8 +239,19 @@ impl Compositor {
             }
             self.damage_window(window);
             self.dirty = true;
-            if let Some(gap) = RESIZE_SETTLE_STEPS.get(step + 1) {
-                self.settling.insert(window, (now + *gap, step + 1));
+            // Schedule the next repair, or — after the last timed step —
+            // one final full-window pass once the Expose-driven repaint
+            // has had time to land, so a late-repainting client cannot
+            // leave stale texels behind in copy mode.
+            let next = match RESIZE_SETTLE_STEPS.get(step + 1) {
+                Some(gap) => Some((now + *gap, step + 1)),
+                None if step + 1 == RESIZE_SETTLE_STEPS.len() => {
+                    Some((now + SETTLE_FINAL_DELAY, step + 1))
+                }
+                None => None,
+            };
+            if let Some(next) = next {
+                self.settling.insert(window, next);
             }
         }
     }

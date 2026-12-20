@@ -106,6 +106,11 @@ const RESIZE_SETTLE_STEPS: [Duration; 3] = [
     Duration::from_millis(150),
 ];
 
+/// Delay before the final settle pass (one more full-window damage after
+/// the Expose-driven repaint had time to land, so late-repainting
+/// clients cannot leave stale texels in copy mode).
+const SETTLE_FINAL_DELAY: Duration = Duration::from_millis(250);
+
 /// Consecutive frames abandoned because a window surface was missing. Bounded
 /// so a genuinely dead window cannot stall presentation forever.
 const MAX_HOLE_RETRIES: u8 = 3;
