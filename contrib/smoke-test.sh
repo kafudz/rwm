@@ -1,13 +1,16 @@
 #!/bin/sh
 # Headless smoke test: boot rwm on a private Xvfb display, exercise the
-# bar, menu, calendar and workspace cycling, spawn a client if xterm is
-# available, then quit cleanly. Skips (exit 0) when Xvfb/xdotool or the
+# bar, menu, calendar and workspace cycling, spawn a client if a terminal
+# is available, then quit cleanly. Skips (exit 0) when Xvfb/xdotool or the
 # binary are unavailable so minimal images stay green.
 set -u
 
 BIN=${1:-./target/release/rwm}
 # Optional second argument: the tray-dock test client (examples/tray-client).
 TRAY_CLIENT=${2:-}
+# Optional third argument: fallback managed-window client
+# (examples/smoke-client) used when no terminal is available.
+SMOKE_CLIENT=${3:-}
 if ! command -v Xvfb >/dev/null 2>&1; then
     echo "smoke: Xvfb not found, skipping"
     exit 0
@@ -93,9 +96,24 @@ xdotool key --clearmodifiers alt+shift+Tab
 sleep 0.5
 kill -0 "$WM_PID" 2>/dev/null || fail "WM died during workspace cycling"
 
-# A managed client appears and can be closed.
-if command -v xterm >/dev/null 2>&1; then
-    xterm -T smokewin -e sleep 15 >/tmp/smoke-xterm.log 2>&1 &
+# A managed client appears and can be closed. Prefer a real terminal
+# (vexterm, then xterm — xterm hangs silently in bare containers);
+# otherwise fall back to the built-in smoke-client helper, which maps
+# a plain named window with no font/pty dependencies.
+SMOKE_CLIENT_BIN=""
+SMOKE_CLIENT_ARGS=""
+if command -v vexterm >/dev/null 2>&1; then
+    SMOKE_CLIENT_BIN=$(command -v vexterm)
+    SMOKE_CLIENT_ARGS="-T smokewin -e sleep 15"
+elif command -v xterm >/dev/null 2>&1; then
+    SMOKE_CLIENT_BIN=$(command -v xterm)
+    SMOKE_CLIENT_ARGS="-T smokewin -e sleep 15"
+elif [ -n "${SMOKE_CLIENT:-}" ] && [ -x "$SMOKE_CLIENT" ]; then
+    SMOKE_CLIENT_BIN=$SMOKE_CLIENT
+fi
+if [ -n "$SMOKE_CLIENT_BIN" ]; then
+    # shellcheck disable=SC2086
+    "$SMOKE_CLIENT_BIN" $SMOKE_CLIENT_ARGS >/tmp/smoke-client.log 2>&1 &
     CLIENT_PID=$!
     # Poll instead of a fixed sleep: cold containers map windows slowly.
     tries=0
@@ -104,7 +122,7 @@ if command -v xterm >/dev/null 2>&1; then
         tries=$((tries + 1))
     done
     if [ -z "$(win 'smokewin')" ]; then
-        echo "--- smoke-xterm log:"; cat /tmp/smoke-xterm.log 2>/dev/null | head -10
+        echo "--- smoke-client log:"; cat /tmp/smoke-client.log 2>/dev/null | head -10
         fail "client window did not appear"
     fi
     # Click-to-focus: clicking the client must make it the active window.

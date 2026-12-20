@@ -91,14 +91,15 @@ jobs:
       - uses: actions/checkout@v4
       # ttf-dejavu: the bare Arch image has no fonts, and rwm's bar needs
       # fontdb to resolve a face at startup (same as the test job).
-      - run: pacman -Syu --noconfirm --needed rust xorg-server-xvfb xdotool xorg-xwininfo xorg-xprop xterm xorg-fonts-misc ttf-dejavu pam clang
+      - run: pacman -Syu --noconfirm --needed rust xorg-server-xvfb xdotool xorg-xwininfo xorg-xprop ttf-dejavu pam clang
       # A throwaway user lets the smoke test exercise a real unlock
       # (type the known password, press Enter) without touching any
       # developer account or burning faillock strikes on a laptop.
       - run: useradd -m lockertest && printf 'lockertest:correct horse battery staple\n' | chpasswd
       - run: cargo build --locked --release
       - run: cargo build --example tray-client
-      - run: RWM_SMOKE_LOCK_USER=lockertest RWM_SMOKE_LOCK_PASSWORD='correct horse battery staple' ./contrib/smoke-test.sh ./target/release/rwm ./target/debug/examples/tray-client
+      - run: cargo build --example smoke-client
+      - run: RWM_SMOKE_LOCK_USER=lockertest RWM_SMOKE_LOCK_PASSWORD='correct horse battery staple' ./contrib/smoke-test.sh ./target/release/rwm ./target/debug/examples/tray-client ./target/debug/examples/smoke-client
       - if: always()
         run: userdel -r lockertest || true
 
