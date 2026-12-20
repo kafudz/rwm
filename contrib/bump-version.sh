@@ -33,8 +33,9 @@ sed -i "s/^version = \".*\"/version = \"$next\"/" Cargo.toml
 sed -i "s/^pkgver=.*/pkgver=$next/" PKGBUILD
 sed -i "s/echo \"$major.$minor.$patch\"/echo \"$next\"/" PKGBUILD
 
-cargo generate-lockfile --offline 2>/dev/null || cargo generate-lockfile
-sed -i "0,/^version = \".*\"/s//version = \"$next\"/" Cargo.lock
+# Refresh only this package's lockfile entry (never hand-edit the lockfile:
+# sed on it previously matched the wrong package's version lines).
+cargo update -w --offline 2>/dev/null || cargo update -w
 
 git add Cargo.toml Cargo.lock PKGBUILD
 git commit -m "$msg"
