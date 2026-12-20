@@ -32,7 +32,8 @@ jobs:
     needs: fmt
     steps:
       - uses: actions/checkout@v4
-      - run: pacman -Syu --noconfirm --needed rust rust-clippy pam clang
+      # Arch ships clippy inside the rust package (no separate package).
+      - run: pacman -Syu --noconfirm --needed rust pam clang
       - run: cargo clippy --locked --all-targets -- -D warnings
 
   test:
