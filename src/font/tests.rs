@@ -160,6 +160,10 @@ fn fitted_icons_fill_their_cell_and_are_cached() {
                 "icon {c:?} did not fill its cell: {iw}x{ih}"
             );
         }
+        // Caching is only exercised when the glyph exists at all.
+        if ink('\u{f05a9}') == (0, 0) {
+            return;
+        }
         // A second draw of the same glyph reuses the cached bitmap.
         let first = font
             .icon_cache
