@@ -1,0 +1,44 @@
+#!/bin/sh
+# Bump the patch version, commit, tag, and push — one release per update.
+#
+# Usage: contrib/bump-version.sh ["commit message"]
+#   1. bumps Cargo.toml + PKGBUILD patch version (0.1.1 -> 0.1.2, ...)
+#   2. commits the bump (message argument, or a default)
+#   3. tags vX.Y.Z and pushes main + the tag (GitHub Release workflow
+#      then builds the binary and attaches it to a Release)
+#
+# Run this in place of a plain `git commit` for each update. Ensure any
+# pending code changes are already committed first; this script only
+# stages the version files.
+set -eu
+cd "$(dirname "$0")/.."
+
+msg=${1:-"release v$(awk -F'"' '/^version = / {print $2}' Cargo.toml)"}
+
+major=$(awk -F'"' '/^version = / {print $2}' Cargo.toml | cut -d. -f1)
+minor=$(awk -F'"' '/^version = / {print $2}' Cargo.toml | cut -d. -f2)
+patch=$(awk -F'"' '/^version = / {print $2}' Cargo.toml | cut -d. -f3)
+next_patch=$((patch + 1))
+next="$major.$minor.$next_patch"
+tag="v$next"
+
+if git tag -l "$tag" | grep -q .; then
+    echo "bump-version: tag $tag already exists" >&2
+    exit 1
+fi
+
+# Keep Cargo.toml and PKGBUILD in lockstep (pkgver, and its git-describe
+# fallback in pkgver()).
+sed -i "s/^version = \".*\"/version = \"$next\"/" Cargo.toml
+sed -i "s/^pkgver=.*/pkgver=$next/" PKGBUILD
+sed -i "s/echo \"$major.$minor.$patch\"/echo \"$next\"/" PKGBUILD
+
+cargo generate-lockfile --offline 2>/dev/null || cargo generate-lockfile
+sed -i "0,/^version = \".*\"/s//version = \"$next\"/" Cargo.lock
+
+git add Cargo.toml Cargo.lock PKGBUILD
+git commit -m "$msg"
+git tag "$tag"
+git push origin main
+git push origin "$tag"
+echo "bump-version: released $tag"

@@ -1,0 +1,24 @@
+name: Release
+
+# Runs on vX.Y.Z tags (see contrib/bump-version.sh). Builds the release
+# binary and publishes a GitHub Release with it attached.
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: pacman -Syu --noconfirm --needed rust pam clang
+      - run: cargo build --locked --release
+      - name: Attach binary to a GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: target/release/rwm
+          generate_release_notes: true
