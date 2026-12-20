@@ -445,7 +445,7 @@ pub const DEFAULT_CONFIG: Config = Config {
     status_gap: 7,
     font: "JetBrainsMono Nerd Font:size=16",
     workspace_font: "JetBrainsMono Nerd Font:size=16",
-    workspace_font_size: None,
+    workspace_font_size: Some(16.0),
     layout_font: "JetBrainsMono Nerd Font:size=16",
     colors: Colors {
         norm_fg: GRAY3,
@@ -508,7 +508,7 @@ pub const DEFAULT_CONFIG: Config = Config {
     systray_before_network: true,
     systray_spacing: 12,
     systray_network_gap: 10,
-    systray_icon_size: 14,
+    systray_icon_size: 16,
     systray_pinning_fail_first: true,
     keys: &ALL_KEYS,
     buttons: &[
@@ -629,12 +629,12 @@ mod tests {
             DEFAULT_CONFIG.workspace_font,
             "JetBrainsMono Nerd Font:size=16"
         );
-        assert_eq!(DEFAULT_CONFIG.workspace_font_size, None);
+        assert_eq!(DEFAULT_CONFIG.workspace_font_size, Some(16.0));
         assert_eq!(
             DEFAULT_CONFIG.layout_font,
             "JetBrainsMono Nerd Font:size=16"
         );
-        assert_eq!(DEFAULT_CONFIG.systray_icon_size, 14);
+        assert_eq!(DEFAULT_CONFIG.systray_icon_size, 16);
         const {
             assert!(!DEFAULT_CONFIG.systray_after_caps_lock);
             assert!(DEFAULT_CONFIG.systray_centered);

@@ -88,14 +88,14 @@ fn network_gap_is_independent_of_internal_tray_spacing() {
 #[test]
 fn tray_metrics_scale_with_dpi_and_respect_bar_height() {
     let mut config = crate::config::DEFAULT_CONFIG;
-    assert_eq!(tray_icon_limit(&config), 14);
+    assert_eq!(tray_icon_limit(&config), 16);
     assert_eq!(tray_spacing(&config), 12);
     config.dpi = 144.0;
-    assert_eq!(tray_icon_limit(&config), 21);
+    assert_eq!(tray_icon_limit(&config), 24);
     assert_eq!(tray_spacing(&config), 18);
     config.dpi = 96.0;
     config.bar_height = 16;
-    assert_eq!(tray_icon_limit(&config), 7);
+    assert_eq!(tray_icon_limit(&config), 8);
 }
 
 #[test]
