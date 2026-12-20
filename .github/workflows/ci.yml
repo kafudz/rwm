@@ -32,7 +32,7 @@ jobs:
     needs: fmt
     steps:
       - uses: actions/checkout@v4
-      - run: pacman -Syu --noconfirm --needed rust clippy pam clang
+      - run: pacman -Syu --noconfirm --needed rust rust-clippy pam clang
       - run: cargo clippy --locked --all-targets -- -D warnings
 
   test:
