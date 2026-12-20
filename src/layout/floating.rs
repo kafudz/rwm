@@ -3,7 +3,7 @@
 use slab::Slab;
 
 use crate::client::Client;
-use crate::util::{clamp_i32, Rect};
+use crate::util::{clamp_i32, sat_i32, Rect};
 
 pub fn floating_rects(area: Rect, keys: &[usize], clients: &Slab<Client>) -> Vec<Rect> {
     keys.iter()
@@ -17,9 +17,10 @@ pub fn floating_rects(area: Rect, keys: &[usize], clients: &Slab<Client>) -> Vec
             let h = g.h.min(area.h).max(1);
             // `w <= area.w` and `h <= area.h`, so the upper bound is >= the
             // lower bound and `clamp_i32` never sees an inverted range.
+            // Edge math in i64 so extreme origins/sizes cannot wrap.
             Rect::new(
-                clamp_i32(g.x, area.x, area.x.saturating_add(area.w as i32 - w as i32)),
-                clamp_i32(g.y, area.y, area.y.saturating_add(area.h as i32 - h as i32)),
+                clamp_i32(g.x, area.x, sat_i32(area.right() - w as i64)),
+                clamp_i32(g.y, area.y, sat_i32(area.bottom() - h as i64)),
                 w,
                 h,
             )

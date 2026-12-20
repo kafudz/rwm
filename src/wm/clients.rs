@@ -111,20 +111,22 @@ impl Wm {
 
     /// Pull a window that hangs off the monitor's right/bottom edge (or was
     /// left hidden off-screen by a crashed predecessor) back into view.
+    /// All edge math is i64 (via `Rect::right/bottom`) so extreme origins
+    /// and sizes on ultrawide/8K roots cannot wrap.
     fn clamp_rect_to_monitor(&self, mon_idx: usize, rect: &mut Rect) {
         if mon_idx >= self.monitors.len() {
             return;
         }
         let area = self.monitors[mon_idx].geometry;
-        if rect.x + rect.w as i32 > area.x + area.w as i32 {
-            rect.x = (area.x + area.w as i32 - rect.w as i32).max(area.x);
+        if rect.right() > area.right() {
+            rect.x = crate::util::sat_i32(area.right() - rect.w as i64).max(area.x);
         }
-        if rect.y + rect.h as i32 > area.y + area.h as i32 {
-            rect.y = (area.y + area.h as i32 - rect.h as i32).max(area.y);
+        if rect.bottom() > area.bottom() {
+            rect.y = crate::util::sat_i32(area.bottom() - rect.h as i64).max(area.y);
         }
         // A window left hidden off-screen by a crashed dwm would stay
         // unreachable; pull it back to the monitor's left edge.
-        if self.restoring && rect.x + rect.w as i32 <= area.x {
+        if self.restoring && rect.right() <= area.x as i64 {
             rect.x = area.x;
         }
     }
@@ -247,10 +249,7 @@ impl Wm {
             if !client.is_floating || client.is_fullscreen || self.restoring {
                 return;
             }
-            (
-                (area.x + (area.w as i32 - client.geom.w as i32) / 2).max(area.x),
-                (area.y + (area.h as i32 - client.geom.h as i32) / 2).max(area.y),
-            )
+            Rect::centered_origin(area, client.geom.w, client.geom.h)
         };
         self.clients[key].geom.x = x;
         self.clients[key].geom.y = y;

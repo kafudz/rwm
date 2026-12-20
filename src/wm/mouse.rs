@@ -25,8 +25,8 @@ impl Wm {
                 let Some(c) = wm.clients.get_mut(s.key) else {
                     return false;
                 };
-                let x = s.start.x + (e.root_x as i32 - s.px);
-                let y = s.start.y + (e.root_y as i32 - s.py);
+                let x = crate::util::sat_i32(s.start.x as i64 + (e.root_x as i64 - s.px as i64));
+                let y = crate::util::sat_i32(s.start.y as i64 + (e.root_y as i64 - s.py as i64));
                 if x != c.geom.x || y != c.geom.y {
                     c.geom.x = x;
                     c.geom.y = y;
@@ -65,8 +65,10 @@ impl Wm {
                 let Some(c) = wm.clients.get_mut(s.key) else {
                     return false;
                 };
-                let w = (s.start.w as i32 + (e.root_x as i32 - s.px)).max(1) as u32;
-                let h = (s.start.h as i32 + (e.root_y as i32 - s.py)).max(1) as u32;
+                let w = crate::util::sat_i32(s.start.w as i64 + (e.root_x as i64 - s.px as i64))
+                    .max(1) as u32;
+                let h = crate::util::sat_i32(s.start.h as i64 + (e.root_y as i64 - s.py as i64))
+                    .max(1) as u32;
                 let proposed = Rect::new(s.start.x, s.start.y, w, h);
                 let rect = if wm.config.resize_hints {
                     hints.apply(proposed, true, wm.bar.height)

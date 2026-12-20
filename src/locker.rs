@@ -427,14 +427,27 @@ pub fn run() -> Result<()> {
     let mut flash_border = false;
     let mut shown_clock = clock_text(false);
     let mut shown_date = date_line();
-    let mut image = x11rb::image::Image::allocate_native(
-        clamp_u16(width as i64),
-        clamp_u16(height as i64),
-        screen.root_depth,
-        conn.setup(),
-    )
-    .ok();
-    let mut pixels = vec![bg; width as usize * height as usize];
+    // Cap the software framebuffer by pixel count: absurd roots (tiled
+    // virtual desktops spanning tens of megapixels) keep the solid
+    // window background instead of allocating gigabytes.
+    const MAX_FRAME_PIXELS: u64 = 64_000_000;
+    let frame_ok = u64::from(width) * u64::from(height) <= MAX_FRAME_PIXELS;
+    let mut image = if frame_ok {
+        x11rb::image::Image::allocate_native(
+            clamp_u16(width as i64),
+            clamp_u16(height as i64),
+            screen.root_depth,
+            conn.setup(),
+        )
+        .ok()
+    } else {
+        None
+    };
+    let mut pixels = if frame_ok {
+        vec![bg; width as usize * height as usize]
+    } else {
+        Vec::new()
+    };
     let draw = |conn: &RustConnection,
                 image: &mut Option<x11rb::image::Image>,
                 pixels: &mut Vec<u32>,

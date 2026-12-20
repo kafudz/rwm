@@ -93,6 +93,55 @@ impl Rect {
         let ry = self.y as i64;
         x64 >= rx && y64 >= ry && x64 < rx + self.w as i64 && y64 < ry + self.h as i64
     }
+
+    /// Right edge (`x + w`) in i64 — cannot overflow for u32 sizes at
+    /// extreme origins the way `x + w as i32` can.
+    pub const fn right(self) -> i64 {
+        self.x as i64 + self.w as i64
+    }
+
+    /// Bottom edge (`y + h`) in i64.
+    pub const fn bottom(self) -> i64 {
+        self.y as i64 + self.h as i64
+    }
+
+    /// Centre x in i64 (exact for odd sizes, no i32 wrap).
+    pub const fn center_x(self) -> i64 {
+        self.x as i64 + (self.w as i64) / 2
+    }
+
+    pub const fn center_y(self) -> i64 {
+        self.y as i64 + (self.h as i64) / 2
+    }
+
+    /// Clamp this rect so it lies fully inside `area` (shrinking an
+    /// oversized rect to the area). All math in i64; result is clamped
+    /// back into i32/u32 ranges. Aspect extremes (ultrawide/tall/8K+)
+    /// stay inside the monitor instead of wrapping to negative coords.
+    pub fn clamp_inside(self, area: Rect) -> Rect {
+        let w = (self.w as u64).min(area.w as u64) as u32;
+        let h = (self.h as u64).min(area.h as u64) as u32;
+        let max_x = area.x as i64 + area.w as i64 - w as i64;
+        let max_y = area.y as i64 + area.h as i64 - h as i64;
+        let x = (self.x as i64).clamp(area.x as i64, max_x.max(area.x as i64));
+        let y = (self.y as i64).clamp(area.y as i64, max_y.max(area.y as i64));
+        Rect::new(sat_i32(x), sat_i32(y), w.max(1), h.max(1))
+    }
+
+    /// Top-left position that centres a `w`×`h` window inside `area`,
+    /// clamped so the window never starts outside the area. Used for
+    /// floating spawns on any aspect ratio/resolution.
+    pub fn centered_origin(area: Rect, w: u32, h: u32) -> (i32, i32) {
+        let w64 = w as i64;
+        let h64 = h as i64;
+        let ax = area.x as i64;
+        let ay = area.y as i64;
+        let aw = area.w as i64;
+        let ah = area.h as i64;
+        let x = if aw >= w64 { ax + (aw - w64) / 2 } else { ax };
+        let y = if ah >= h64 { ay + (ah - h64) / 2 } else { ay };
+        (sat_i32(x), sat_i32(y))
+    }
 }
 
 pub const NUM_TAGS: usize = 9;
@@ -129,6 +178,13 @@ pub const fn clamp_i32(v: i32, lo: i32, hi: i32) -> i32 {
     } else {
         v
     }
+}
+
+/// Saturate an i64 coordinate into the i32 range (distinct from the
+/// 3-arg `clamp_i32` above): extreme origins/sizes clamp instead of
+/// wrapping when narrowed back to i32 for X requests.
+pub(crate) fn sat_i32(value: i64) -> i32 {
+    value.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
 }
 
 /// Clamp an integer to the `u16` range. X11 geometry fields are `u16`
@@ -308,6 +364,35 @@ mod tests {
         let payload =
             catch_panic(|| std::panic::panic_any(13u32)).expect_err("panic must be caught");
         assert_eq!(panic_message(&*payload), "non-string panic payload");
+    }
+
+    #[test]
+    fn rect_edges_and_centering_survive_extreme_geometry() {
+        // 8K-class root at a far offset: i32 x+w would overflow.
+        let area = Rect::new(1_000_000, -2_000_000, 7680, 4320);
+        assert_eq!(area.right(), 1_007_680);
+        assert_eq!(area.bottom(), -1_995_680);
+        assert_eq!(area.center_x(), 1_003_840);
+        // Oversized window shrinks to fit and stays inside.
+        let window = Rect::new(2_000_000, 0, 10_000, 10_000);
+        let clamped = window.clamp_inside(area);
+        assert_eq!(clamped.w, 7680);
+        assert_eq!(clamped.h, 4320);
+        assert!(clamped.x >= area.x && clamped.y >= area.y);
+        assert!(clamped.right() <= area.right() && clamped.bottom() <= area.bottom());
+        // Centering an oversized window parks it at the area origin.
+        assert_eq!(
+            Rect::centered_origin(area, 10_000, 10_000),
+            (area.x, area.y)
+        );
+        // Odd sizes centre exactly (integer halving, i64 math).
+        assert_eq!(
+            Rect::centered_origin(Rect::new(0, 0, 1921, 1081), 101, 51),
+            (910, 515)
+        );
+        // sat_i32 saturates instead of wrapping.
+        assert_eq!(sat_i32(5_000_000_000), i32::MAX);
+        assert_eq!(sat_i32(-5_000_000_000), i32::MIN);
     }
 
     #[test]
