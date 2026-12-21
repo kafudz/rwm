@@ -1,7 +1,8 @@
 name: Release
 
-# Runs on vX.Y.Z tags (see contrib/bump-version.sh). Builds the release
-# binary and publishes a GitHub Release with it attached.
+# Runs on vX.Y.Z tags (see contrib/bump-version.sh). Builds the Arch
+# package with makepkg and publishes a GitHub Release carrying only the
+# .pkg.tar.zst (no bare binary asset).
 on:
   push:
     tags: ["v*.*.*"]
@@ -15,13 +16,10 @@ jobs:
     container: archlinux:latest
     steps:
       - uses: actions/checkout@v4
-      - run: pacman -Syu --noconfirm --needed rust pam clang
-      - run: cargo build --locked --release
-      - name: Attach binary to a GitHub Release
+      - name: Create the GitHub Release (package attaches in the next job)
         # Pinned by commit SHA (v2.3.2): this job holds contents: write.
         uses: softprops/action-gh-release@72f2c25fcb47643c292f7107632f7a47c1df5cd8 # v2.3.2
         with:
-          files: target/release/rwm
           generate_release_notes: true
 
   package:
