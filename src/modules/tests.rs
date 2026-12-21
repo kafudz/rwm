@@ -108,6 +108,8 @@ fn configured_module_sort_uses_alignment_then_order() {
             foreground: 0,
             background: 0,
             click: None,
+            scroll_up: None,
+            scroll_down: None,
         },
         ModuleValue {
             name: "battery",
@@ -118,6 +120,8 @@ fn configured_module_sort_uses_alignment_then_order() {
             foreground: 0,
             background: 0,
             click: None,
+            scroll_up: None,
+            scroll_down: None,
         },
         ModuleValue {
             name: "cpu",
@@ -128,6 +132,8 @@ fn configured_module_sort_uses_alignment_then_order() {
             foreground: 0,
             background: 0,
             click: None,
+            scroll_up: None,
+            scroll_down: None,
         },
     ];
     sort_configured_modules(&mut values);
@@ -143,7 +149,10 @@ fn dynamic_colors_follow_high_and_low_threshold_directions() {
     assert_eq!(module_foreground(cpu, Some(40)), cpu.foreground);
     assert_eq!(module_foreground(cpu, Some(75)), cpu.warning_foreground);
     assert_eq!(module_foreground(cpu, Some(95)), cpu.critical_foreground);
-    let battery = &MODULES[2];
+    let battery = MODULES
+        .iter()
+        .find(|m| m.name == "battery")
+        .expect("battery module");
     assert_eq!(module_foreground(battery, Some(80)), battery.foreground);
     assert_eq!(
         module_foreground(battery, Some(25)),
@@ -221,6 +230,8 @@ fn priority_hidden_modules_have_no_click_hitbox() {
             foreground: 0,
             background: 0,
             click: Some(cpu_click),
+            scroll_up: None,
+            scroll_down: None,
         },
         ModuleValue {
             name: "battery",
@@ -231,6 +242,8 @@ fn priority_hidden_modules_have_no_click_hitbox() {
             foreground: 0,
             background: 0,
             click: Some(battery_click),
+            scroll_up: None,
+            scroll_down: None,
         },
     ];
     let widths = [60, 60];
@@ -404,11 +417,21 @@ fn module_click_binding_requires_exact_button_and_modifiers() {
             modifiers: 4,
             action: Action::Spawn(CLICK_ARGV),
         }),
+        scroll_up: Some(Action::Spawn(CLICK_ARGV)),
+        scroll_down: None,
     };
     assert_eq!(
         module_click_action(&module, 1, 4),
         Some(Action::Spawn(CLICK_ARGV))
     );
+    // Wheel: button 4 resolves the scroll-up action (unmodified only);
+    // button 5 has none configured here.
+    assert_eq!(
+        module_click_action(&module, 4, 0),
+        Some(Action::Spawn(CLICK_ARGV))
+    );
+    assert_eq!(module_click_action(&module, 4, 4), None);
+    assert_eq!(module_click_action(&module, 5, 0), None);
     assert_eq!(module_click_action(&module, 1, 0), None);
     assert_eq!(module_click_action(&module, 3, 4), None);
     assert_eq!(module_click_action(&module, 3, 0), None);
@@ -462,6 +485,8 @@ fn module_click_dispatch_requires_exact_button_and_modifiers() {
         foreground: 0xffffff,
         background: 0,
         click: Some(click),
+        scroll_up: None,
+        scroll_down: None,
     }];
     let placements = [ModulePlacement {
         index: 0,
@@ -496,6 +521,8 @@ fn module_click_dispatch_rejects_stale_or_out_of_range_indices() {
             modifiers: 0,
             action: Action::Spawn(&["/usr/bin/true"]),
         }),
+        scroll_up: None,
+        scroll_down: None,
     }];
     let placements = [ModulePlacement {
         index: 5,
@@ -516,6 +543,8 @@ fn structured_wire_rejects_disabled_metric_modules() {
         foreground: MODULES[0].foreground,
         background: MODULES[0].background,
         click: MODULES[0].click,
+        scroll_up: None,
+        scroll_down: None,
     };
     let wire = encode_modules(&[source]);
     assert!(decode_modules(&wire).unwrap().is_empty());

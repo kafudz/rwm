@@ -81,6 +81,15 @@ pub struct BarTheme {
     // stays; this adds a permanent top accent when set).
     pub overline_color: Option<u32>,
     pub overline_height: u32,
+    // Per-module color overrides (None = inherit the global palette).
+    pub tags_fg: Option<u32>,
+    pub tags_bg: Option<u32>,
+    pub clock_fg: Option<u32>,
+    pub clock_bg: Option<u32>,
+    pub title_fg: Option<u32>,
+    pub title_bg: Option<u32>,
+    pub status_fg: Option<u32>,
+    pub status_bg: Option<u32>,
 }
 
 pub struct Config {
@@ -519,6 +528,14 @@ pub const DEFAULT_CONFIG: Config = Config {
         underline_height: 2,
         overline_color: None,
         overline_height: 2,
+        tags_fg: None,
+        tags_bg: None,
+        clock_fg: None,
+        clock_bg: None,
+        title_fg: None,
+        title_bg: None,
+        status_fg: None,
+        status_bg: None,
     },
     dpi: DEFAULT_DPI,
     bar_height: BASE_BAR_HEIGHT,
@@ -687,6 +704,43 @@ pub const DEFAULT_CONFIG: Config = Config {
             mods: MODKEY,
             button: 3,
             action: Action::ToggleTag(0),
+        },
+        // Polybar-style scroll actions on the bar (wheel up/down = 4/5).
+        ButtonBinding {
+            click: Click::TagBar,
+            mods: 0,
+            button: 4,
+            action: Action::CycleWorkspace(-1),
+        },
+        ButtonBinding {
+            click: Click::TagBar,
+            mods: 0,
+            button: 5,
+            action: Action::CycleWorkspace(1),
+        },
+        ButtonBinding {
+            click: Click::Clock,
+            mods: 0,
+            button: 4,
+            action: Action::Calendar,
+        },
+        ButtonBinding {
+            click: Click::Clock,
+            mods: 0,
+            button: 5,
+            action: Action::Calendar,
+        },
+        ButtonBinding {
+            click: Click::Volume,
+            mods: 0,
+            button: 4,
+            action: Action::Volume,
+        },
+        ButtonBinding {
+            click: Click::Volume,
+            mods: 0,
+            button: 5,
+            action: Action::Volume,
         },
     ],
 };

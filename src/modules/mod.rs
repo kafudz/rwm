@@ -93,7 +93,7 @@ pub fn settings_for_profile(profile: BarProfile, spec: &ModuleSpec) -> Effective
     };
 
     match (profile, spec.name) {
-        (BarProfile::Compact, "cpu" | "memory") => settings.enabled = false,
+        (BarProfile::Compact, "cpu" | "memory" | "temperature") => settings.enabled = false,
         (BarProfile::Compact, "battery") => {
             settings.alignment = Alignment::Right;
             settings.order = 10;
@@ -146,6 +146,9 @@ pub enum ModuleKind {
     Cpu,
     Memory,
     Battery,
+    /// Highest thermal-zone temperature from sysfs, in whole °C
+    /// (metric for thresholds is the temperature itself, clamped 0–100).
+    Temperature,
     /// Read receive/transmit byte counters from /proc/net/dev. `None` aggregates
     /// all non-loopback interfaces; `Some(name)` selects one interface.
     Network {
@@ -194,11 +197,15 @@ pub struct ModuleSpec {
     pub threshold_direction: ThresholdDirection,
     /// Optional built-in or external action for this module's mouse binding.
     pub click: Option<ModuleClick>,
+    /// Optional wheel-up (button 4) action. `None` = ignore wheel.
+    pub scroll_up: Option<Action>,
+    /// Optional wheel-down (button 5) action. `None` = ignore wheel.
+    pub scroll_down: Option<Action>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ModuleClick {
-    /// X11 button number: 1=left, 2=middle, 3=right.
+    /// X11 button number: 1=left, 2=middle, 3=right, 4=wheel up, 5=wheel down.
     pub button: u8,
     /// X11 modifier mask (for example ShiftMask=1, ControlMask=4).
     pub modifiers: u16,
@@ -218,6 +225,10 @@ pub struct ModuleValue {
     pub foreground: u32,
     pub background: u32,
     pub click: Option<ModuleClick>,
+    /// Wheel-up (button 4) action, if configured on the spec.
+    pub scroll_up: Option<Action>,
+    /// Wheel-down (button 5) action, if configured on the spec.
+    pub scroll_down: Option<Action>,
 }
 
 /// Horizontal placement calculated from the exact text widths used by the
@@ -274,6 +285,15 @@ pub fn module_at_x(placements: &[ModulePlacement], x: i32) -> Option<usize> {
 /// Resolve a module's built-in or external action for an X11 button and
 /// modifier mask. External commands are represented as argv, never shell text.
 pub fn module_click_action(module: &ModuleValue, button: u8, modifiers: u16) -> Option<Action> {
+    // Wheel buttons resolve to the scroll actions (unmodified wheel only,
+    // matching the bar's button table convention).
+    if modifiers == 0 {
+        match button {
+            4 => return module.scroll_up,
+            5 => return module.scroll_down,
+            _ => {}
+        }
+    }
     module
         .click
         .filter(|binding| binding.button == button && binding.modifiers == modifiers)
@@ -525,6 +545,8 @@ pub const MODULES: &[ModuleSpec] = &[
         critical_foreground: 0xff5f5f,
         threshold_direction: ThresholdDirection::HigherIsWorse,
         click: None,
+        scroll_up: None,
+        scroll_down: None,
     },
     ModuleSpec {
         enabled: false,
@@ -545,6 +567,30 @@ pub const MODULES: &[ModuleSpec] = &[
         critical_foreground: 0xff5f5f,
         threshold_direction: ThresholdDirection::HigherIsWorse,
         click: None,
+        scroll_up: None,
+        scroll_down: None,
+    },
+    ModuleSpec {
+        enabled: false,
+        name: "temperature",
+        icon: "TEMP",
+        order: 25,
+        priority: 40,
+        format: "{icon} {value}",
+        hide_when_empty: true,
+        alignment: Alignment::Right,
+        interval: Duration::from_secs(5),
+        kind: ModuleKind::Temperature,
+        foreground: 0x5fd7ff,
+        background: 0x202020,
+        warning_at: Some(70),
+        critical_at: Some(85),
+        warning_foreground: 0xffd75f,
+        critical_foreground: 0xff5f5f,
+        threshold_direction: ThresholdDirection::HigherIsWorse,
+        click: None,
+        scroll_up: None,
+        scroll_down: None,
     },
     ModuleSpec {
         enabled: false,
@@ -565,6 +611,8 @@ pub const MODULES: &[ModuleSpec] = &[
         critical_foreground: 0xff5f5f,
         threshold_direction: ThresholdDirection::LowerIsWorse,
         click: None,
+        scroll_up: None,
+        scroll_down: None,
     },
     ModuleSpec {
         enabled: false,
@@ -585,6 +633,8 @@ pub const MODULES: &[ModuleSpec] = &[
         critical_foreground: 0xff5f5f,
         threshold_direction: ThresholdDirection::HigherIsWorse,
         click: None,
+        scroll_up: None,
+        scroll_down: None,
     },
     // Example script module with a custom click action (no shell):
     // ModuleSpec { enabled: true, name: "volume", icon: "VOL", order: 50, priority: 50, format: "{icon} {value}", hide_when_empty: true, alignment: Alignment::Right, interval: Duration::from_secs(3),
@@ -661,6 +711,8 @@ pub fn decode_modules(wire: &str) -> Option<Vec<ModuleValue>> {
             foreground: module_foreground(spec, metric) & 0x00ff_ffff,
             background: spec.background & 0x00ff_ffff,
             click: spec.click,
+            scroll_up: spec.scroll_up,
+            scroll_down: spec.scroll_down,
         });
     }
     sort_configured_modules(&mut values);

@@ -505,6 +505,11 @@ fn handle_button(
         if let Some(action) = action {
             let action = match region {
                 Click::TagBar => match action {
+                    crate::keys::Action::CycleWorkspace(_) if button == 4 || button == 5 => {
+                        // Preserve the existing cycle-workspace semantics
+                        // exactly; wheel direction selects its sign.
+                        crate::keys::Action::CycleWorkspace(if button == 4 { -1 } else { 1 })
+                    }
                     crate::keys::Action::ViewTag(_) => crate::keys::Action::ViewTag(tag_mask),
                     crate::keys::Action::ToggleViewTag(_) => {
                         crate::keys::Action::ToggleViewTag(tag_mask)

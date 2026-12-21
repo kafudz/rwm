@@ -335,7 +335,10 @@ impl DrawState<'_> {
             let (fg, bg) = if selected {
                 (c.sel_fg, c.sel_bg)
             } else {
-                (c.norm_fg, c.norm_bg)
+                (
+                    self.config.theme.tags_fg.unwrap_or(c.norm_fg),
+                    self.config.theme.tags_bg.unwrap_or(c.norm_bg),
+                )
             };
             // Urgent tags blink: the caller flips `urgent_visible` once a
             // second, so an urgent tag alternates inverted/normal.
@@ -459,7 +462,7 @@ impl DrawState<'_> {
                 0,
                 (status_x - x) as u32,
                 height,
-                c.norm_bg,
+                self.config.theme.title_bg.unwrap_or(c.norm_bg),
             );
             self.draw_window_title(x, status_x);
         }
@@ -474,6 +477,16 @@ impl DrawState<'_> {
                     )
                 };
             if external_width > 0 {
+                if let Some(bg) = config.theme.status_bg {
+                    FontSet::fill_rect(
+                        Canvas::new(&mut *self.pixels, width, height),
+                        status_x,
+                        0,
+                        external_width,
+                        height,
+                        bg,
+                    );
+                }
                 let lpad = (lrpad / 2).saturating_sub(2);
                 self.bar.font.draw_text(
                     Canvas::new(&mut *self.pixels, width, height),
@@ -484,7 +497,7 @@ impl DrawState<'_> {
                         lpad,
                     },
                     &monitor.status_text,
-                    c.norm_fg,
+                    self.config.theme.status_fg.unwrap_or(c.norm_fg),
                 );
             }
             let module_left = status_x
@@ -576,7 +589,7 @@ impl DrawState<'_> {
                 lpad,
             },
             &shown,
-            self.c.sel_fg,
+            self.config.theme.title_fg.unwrap_or(self.c.sel_fg),
         );
     }
 
@@ -789,6 +802,16 @@ impl DrawState<'_> {
             };
             let clock_sz = self.bar.clock_icon_size();
             let clock_gap = self.bar.clock_icon_gap();
+            if let Some(bg) = self.config.theme.clock_bg {
+                FontSet::fill_rect(
+                    Canvas::new(&mut *self.pixels, width, height),
+                    cx,
+                    0,
+                    cw,
+                    height,
+                    bg,
+                );
+            }
             if let Some((tail, _)) = clock_text_parts(clock_text) {
                 let icon_x = cx.saturating_add(left_pad as i32);
                 if let Some(icon) = CLOCK_ICON.chars().next() {
@@ -799,7 +822,7 @@ impl DrawState<'_> {
                         Canvas::new(&mut *self.pixels, width, height),
                         Rect::new(icon_x, 0, clock_sz, clock_sz),
                         icon,
-                        c.sel_fg,
+                        self.config.theme.clock_fg.unwrap_or(c.sel_fg),
                     );
                 }
                 let text_x = icon_x
@@ -819,7 +842,7 @@ impl DrawState<'_> {
                         lpad: 0,
                     },
                     tail,
-                    c.sel_fg,
+                    self.config.theme.clock_fg.unwrap_or(c.sel_fg),
                 );
             } else {
                 clock_overline = Some((
@@ -835,7 +858,7 @@ impl DrawState<'_> {
                         lpad: left_pad,
                     },
                     clock_text,
-                    c.sel_fg,
+                    self.config.theme.clock_fg.unwrap_or(c.sel_fg),
                 );
             }
         }

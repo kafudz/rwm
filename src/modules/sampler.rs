@@ -61,6 +61,13 @@ impl Sampler {
                     let metric = memory_percent();
                     (metric.map(|v| format!("{v:>2}%")), metric)
                 }
+                ModuleKind::Temperature => {
+                    let metric = thermal_celsius();
+                    (
+                        metric.map(|v| format!("{v}°C")),
+                        metric.map(|v| v.clamp(0, 100) as u8),
+                    )
+                }
                 ModuleKind::Battery => {
                     let reading = battery_percent();
                     (
@@ -118,6 +125,8 @@ impl Sampler {
                     foreground: module_foreground(module, self.last_metrics[index]) & 0x00ff_ffff,
                     background: module.background & 0x00ff_ffff,
                     click: module.click,
+                    scroll_up: module.scroll_up,
+                    scroll_down: module.scroll_down,
                 })
             })
             .collect();
@@ -388,6 +397,24 @@ pub(super) fn memory_percent() -> Option<u8> {
             .round()
             .clamp(0.0, 100.0) as u8
     })
+}
+
+/// Highest thermal-zone temperature (whole °C) from sysfs `temp` files
+/// (millidegrees). `None` when no readable zone exists.
+pub(super) fn thermal_celsius() -> Option<i32> {
+    let entries = fs::read_dir("/sys/class/thermal").ok()?;
+    let mut best: Option<i32> = None;
+    for entry in entries.flatten() {
+        let Ok(text) = fs::read_to_string(entry.path().join("temp")) else {
+            continue;
+        };
+        let Ok(milli) = text.trim().parse::<i64>() else {
+            continue;
+        };
+        let celsius = (milli / 1000) as i32;
+        best = Some(best.map_or(celsius, |b| b.max(celsius)));
+    }
+    best
 }
 
 pub(super) fn battery_percent() -> Option<(u8, bool)> {
