@@ -13,6 +13,19 @@
 set -eu
 cd "$(dirname "$0")/.."
 
+# Refuse to release from a dirty or unsynced tree: this script pushes
+# straight to main, so anything uncommitted or unpushed would silently
+# diverge from the tagged release.
+if [ -n "$(git status --porcelain)" ]; then
+    echo "bump-version: working tree is dirty; commit or stash first" >&2
+    exit 1
+fi
+git fetch origin main >/dev/null 2>&1 || true
+if [ "$(git rev-parse HEAD)" != "$(git rev-parse origin/main)" ]; then
+    echo "bump-version: local main differs from origin/main; pull or push first" >&2
+    exit 1
+fi
+
 msg=${1:-"release v$(awk -F'"' '/^version = / {print $2}' Cargo.toml)"}
 
 major=$(awk -F'"' '/^version = / {print $2}' Cargo.toml | cut -d. -f1)

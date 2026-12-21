@@ -18,7 +18,8 @@ jobs:
       - run: pacman -Syu --noconfirm --needed rust pam clang
       - run: cargo build --locked --release
       - name: Attach binary to a GitHub Release
-        uses: softprops/action-gh-release@v2
+        # Pinned by commit SHA (v2.3.2): this job holds contents: write.
+        uses: softprops/action-gh-release@72f2c25fcb47643c292f7107632f7a47c1df5cd8 # v2.3.2
         with:
           files: target/release/rwm
           generate_release_notes: true

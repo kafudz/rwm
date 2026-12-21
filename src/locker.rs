@@ -380,25 +380,20 @@ pub fn run() -> Result<()> {
         &ChangeWindowAttributesAux::new().event_mask(EventMask::SUBSTRUCTURE_NOTIFY),
     )?;
 
-    // Cover the desktop immediately, before any grab attempt that could
-    // take seconds. The pointer grab comes next (clicks cannot reach the
-    // desktop once it lands, and they were never going to unlock). The
-    // keyboard grab is then retried briefly (another client, e.g. the
-    // system popup, may still be releasing its grab): once acquired it
-    // is HELD across all later retries — never released — so no
-    // keystroke can leak to the app underneath after that point. Until
-    // both grabs succeed, no password input is accepted (KeyPress is
-    // gated on `grabbed` below).
+    // Grab order (deliberate): keyboard FIRST, before mapping, so no
+    // keystroke can reach the app underneath while grabs are pending —
+    // the pre-grab window then has nothing visible to leak to, and once
+    // the keyboard grab lands it is HELD across all later retries
+    // (never released). The cover is mapped immediately after, and the
+    // pointer grab follows behind it. Until both grabs succeed, no
+    // password input is accepted (KeyPress is gated on `grabbed`).
     //
-    // Residual window: between process start and the first successful
-    // keyboard grab, a keystroke typed by the user could still reach
-    // the focused app. X11 has no atomic "grab + map" primitive; this
-    // ordering (cover mapped, pointer grabbed, keyboard grabbed with
-    // retries, input inert until then) shrinks it to the grab latency
-    // instead of the full startup sequence.
-    conn.map_window(window)?;
-    conn.flush()?;
-    let _ = try_grab_pointer(&conn, root);
+    // Trade-off: during the brief keyboard-grab retry (another client,
+    // e.g. the system popup, may still be releasing its grab) nothing
+    // covers the screen yet — the same exposure as before the locker
+    // started, with no mapped-but-leaking state. If the keyboard grab
+    // never succeeds, the window is still mapped (fail closed, screen
+    // covered) and grabs keep retrying on idle wake-ups below.
     let mut keyboard_grabbed = false;
     for _ in 0..GRAB_ATTEMPTS {
         if try_grab_keyboard(&conn, root) {
@@ -407,6 +402,8 @@ pub fn run() -> Result<()> {
         }
         std::thread::sleep(Duration::from_millis(100));
     }
+    conn.map_window(window)?;
+    conn.flush()?;
     let mut grabbed = keyboard_grabbed && try_grab_pointer(&conn, root);
     if !grabbed {
         // Fail closed: keep the covering window mapped and keep retrying

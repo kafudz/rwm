@@ -25,6 +25,7 @@ x11rb = { version = "0.13", features = ["image", "randr", "composite", "damage",
 # build time, so building needs clang and the libpam headers (see README).
 pam = "0.8.0"
 png = "0.18.1"
+# Pinned below 1.9: zeroize 1.9+ requires Rust 1.85, above our MSRV (1.82).
 zeroize = "1.8.2"
 uzers = "0.12.2"
 
