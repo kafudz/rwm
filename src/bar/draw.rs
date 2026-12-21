@@ -19,6 +19,10 @@ pub struct BarDraw<'a> {
     pub systray_width: u32,
     pub status_width: u32,
     pub modules: &'a [ModuleValue],
+    /// Focused client title for the window-title module (empty = none).
+    pub title: &'a str,
+    /// Focused client WM_CLASS for `{class}` in the title format.
+    pub title_class: &'a str,
     pub is_selected: bool,
     pub clock_text: &'a str,
     pub network_text: &'a str,
@@ -66,6 +70,8 @@ struct DrawState<'a> {
     tray: u32,
     status_width: u32,
     modules: &'a [ModuleValue],
+    title: &'a str,
+    title_class: &'a str,
     is_selected: bool,
     clock_text: &'a str,
     network_text: &'a str,
@@ -89,6 +95,8 @@ impl Bar {
             systray_width,
             status_width,
             modules,
+            title,
+            title_class,
             is_selected,
             clock_text,
             network_text,
@@ -122,7 +130,11 @@ impl Bar {
         // `resize` alone only fills *new* elements. Without clearing first,
         // text and boxes from the previous frame stay on screen.
         pixels.clear();
-        pixels.resize(width as usize * height as usize, c.norm_bg & 0x00ff_ffff);
+        // Translucency: background pixels carry the configured alpha and
+        // are blended toward black by the same factor (the compositor
+        // composites depth-32 windows with OVER, so alpha does the rest).
+        let bg_pixel = blend_bg(c.norm_bg, config.bar_opacity);
+        pixels.resize(width as usize * height as usize, bg_pixel);
 
         // Workspace numbers and layout icons may use their own face/size; the
         // status text keeps the main font. The bar height follows the main font.
@@ -149,6 +161,8 @@ impl Bar {
             tray,
             status_width,
             modules,
+            title,
+            title_class,
             is_selected,
             clock_text,
             network_text,
@@ -388,8 +402,9 @@ impl DrawState<'_> {
         let status_width = self.status_width;
         let modules = self.modules;
         let monitor = self.monitor;
-        // No window title: clear everything up to the status slot. The tray
-        // overlays its clock-adjacent slot in a separate X window.
+        // Free strip up to the status slot: clear it, then (when enabled)
+        // draw the focused window's title Polybar-style. The tray overlays
+        // its clock-adjacent slot in a separate X window.
         let status_reserved = if is_selected {
             status_width.min(width)
         } else {
@@ -411,6 +426,7 @@ impl DrawState<'_> {
                 height,
                 c.norm_bg,
             );
+            self.draw_window_title(x, status_x);
         }
         if is_selected && status_reserved > 0 {
             let external_width = if monitor.status_text.trim().is_empty() {
@@ -469,6 +485,54 @@ impl DrawState<'_> {
         }
 
         status_x
+    }
+
+    /// Draw the focused window's title in the free strip (Polybar-style
+    /// window-title module): format substitution, max-width/space
+    /// ellipsizing, and main-font rendering when enabled.
+    fn draw_window_title(&mut self, x: i32, status_x: i32) {
+        if !self.config.show_window_title || self.title.is_empty() {
+            return;
+        }
+        let free = (status_x - x).max(0) as u32;
+        if free == 0 {
+            return;
+        }
+        let formatted = self
+            .config
+            .title_format
+            .replace("{title}", self.title)
+            .replace(
+                "{class}",
+                if self.title_class.is_empty() {
+                    "Window"
+                } else {
+                    self.title_class
+                },
+            );
+        let max_w = if self.config.title_max_width == 0 {
+            free
+        } else {
+            free.min(self.config.title_max_width)
+        };
+        let shown = truncate_to_width(&self.bar.font, &formatted, max_w);
+        if shown.is_empty() {
+            return;
+        }
+        let lrpad = self.bar.lrpad();
+        let lpad = (lrpad / 2).saturating_sub(2);
+        let tw = self.bar.text_width(&shown);
+        self.bar.font.draw_text(
+            Canvas::new(&mut *self.pixels, self.width, self.height),
+            TextPlacement {
+                x,
+                y: 0,
+                width: tw.saturating_add(lrpad),
+                lpad,
+            },
+            &shown,
+            self.c.sel_fg,
+        );
     }
 
     fn draw_network_labels(&mut self, x: i32, status_x: i32) -> NetworkLabels {
@@ -765,4 +829,46 @@ impl DrawState<'_> {
             );
         }
     }
+}
+
+/// Background pixel for the bar at the configured opacity: premultiplied
+/// toward black (matching OVER compositing of an ARGB surface) with the
+/// alpha byte set when translucent. At 255 this is the plain colour.
+pub(crate) fn blend_bg(color: u32, opacity: u8) -> u32 {
+    if opacity == 255 {
+        return color & 0x00ff_ffff;
+    }
+    let a = u32::from(opacity);
+    let channel = |v: u32| (v * a / 255) & 0xff;
+    (a << 24)
+        | (channel((color >> 16) & 0xff) << 16)
+        | (channel((color >> 8) & 0xff) << 8)
+        | channel(color & 0xff)
+}
+
+/// Ellipsize `text` to fit `max_width` pixels in `font` (Polybar-style
+/// title trimming): returns the longest prefix plus "…" that fits, or
+/// the text unchanged when it already fits.
+pub(crate) fn truncate_to_width(font: &FontSet, text: &str, max_width: u32) -> String {
+    if font.text_width(text) <= max_width {
+        return text.to_owned();
+    }
+    let ellipsis = "…";
+    let ell_w = font.text_width(ellipsis);
+    if ell_w > max_width {
+        return String::new();
+    }
+    let budget = max_width - ell_w;
+    let mut used = 0u32;
+    let mut out = String::new();
+    for ch in text.chars() {
+        let cw = font.text_width(&ch.to_string());
+        if used.saturating_add(cw) > budget {
+            break;
+        }
+        used = used.saturating_add(cw);
+        out.push(ch);
+    }
+    out.push_str(ellipsis);
+    out
 }

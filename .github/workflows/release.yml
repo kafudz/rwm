@@ -23,3 +23,23 @@ jobs:
         with:
           files: target/release/rwm
           generate_release_notes: true
+
+  package:
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    needs: release
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build dependencies
+        run: pacman -Syu --noconfirm --needed base-devel rust pam clang git sudo
+      - name: Build the Arch package (makepkg cannot run as root)
+        run: |
+          useradd -m builder
+          printf 'builder ALL=(ALL) NOPASSWD: ALL\n' > /etc/sudoers.d/builder
+          chown -R builder:builder "$GITHUB_WORKSPACE"
+          runuser -u builder -- bash -c 'cd "$1" && makepkg -f' _ "$GITHUB_WORKSPACE"
+      - name: Attach .pkg.tar.zst to the Release
+        # Pinned by commit SHA (v2.3.2): this job holds contents: write.
+        uses: softprops/action-gh-release@72f2c25fcb47643c292f7107632f7a47c1df5cd8 # v2.3.2
+        with:
+          files: "*.pkg.tar.zst"

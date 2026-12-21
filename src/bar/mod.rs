@@ -23,7 +23,7 @@ use x11rb::connection::Connection;
 use x11rb::image::{BitsPerPixel, Image, ImageOrder};
 use x11rb::protocol::xproto::{
     AtomEnum, BackingStore, ConnectionExt, CreateGCAux, CreateWindowAux, EventMask, Gcontext,
-    PropMode, Window, WindowClass,
+    PropMode, VisualClass, Window, WindowClass,
 };
 use x11rb::rust_connection::RustConnection;
 
@@ -99,6 +99,8 @@ pub struct BarWindowSpec<'a> {
     pub x: i32,
     pub y: i32,
     pub bg: u32,
+    /// Bar opacity 0..=255; below 255 the window is created depth-32 ARGB.
+    pub opacity: u8,
 }
 
 pub struct Bar {
@@ -197,9 +199,14 @@ impl Bar {
         let gc = conn.generate_id()?;
         // One GC for every bar window. It is created against the root so that
         // adding a second monitor does not re-create the same GC id (which the
-        // server rejects with BadIDChoice). Bar windows copy the root's depth.
+        // server rejects with BadIDChoice). Opaque bars copy the root depth;
+        // translucent bars use a depth-32 ARGB surface for their uploads.
         conn.create_gc(gc, screen.root, &CreateGCAux::new())?;
-        let depth = screen.root_depth;
+        let depth = if config.bar_opacity < 255 && find_argb_visual(conn, screen.root).is_some() {
+            32
+        } else {
+            screen.root_depth
+        };
 
         Ok(Self {
             gc,
@@ -632,11 +639,21 @@ impl Bar {
             x,
             y,
             bg,
+            opacity,
         } = spec;
         let w_u16 = clamp_u16(width as i64);
         let h_u16 = clamp_u16(self.height as i64);
+        // Translucent bars need a 32-bit ARGB visual; fall back to the
+        // root visual (opaque) when the screen advertises none.
+        let (depth, visual) = if opacity < 255 {
+            find_argb_visual(conn, root)
+                .map(|v| (32, v))
+                .unwrap_or((x11rb::COPY_DEPTH_FROM_PARENT, x11rb::COPY_FROM_PARENT))
+        } else {
+            (x11rb::COPY_DEPTH_FROM_PARENT, x11rb::COPY_FROM_PARENT)
+        };
         conn.create_window(
-            x11rb::COPY_DEPTH_FROM_PARENT,
+            depth,
             window,
             root,
             clamp_i16(x as i64),
@@ -645,7 +662,7 @@ impl Bar {
             h_u16,
             0,
             WindowClass::INPUT_OUTPUT,
-            x11rb::COPY_FROM_PARENT,
+            visual,
             // The bar is override-redirect: it must never be
             // picked up by `scan()` and managed (tiled) as a normal client.
             &CreateWindowAux::new()
@@ -669,6 +686,19 @@ impl Bar {
         )?;
         Ok(())
     }
+}
+
+/// Find a truecolor depth-32 visual with alpha bits for a translucent
+/// bar window. `None` when the screen offers none (caller falls back to
+/// the opaque root visual).
+fn find_argb_visual(conn: &RustConnection, root: Window) -> Option<u32> {
+    let screen = conn.setup().roots.iter().find(|s| s.root == root)?;
+    let depth = screen.allowed_depths.iter().find(|d| d.depth == 32)?;
+    depth
+        .visuals
+        .iter()
+        .find(|v| v.class == VisualClass::TRUE_COLOR && v.blue_mask & 0xff00_0000 != 0)
+        .map(|v| v.visual_id)
 }
 
 /// Copy a 24-bit frame into an X11 `Image` in the server's native layout.

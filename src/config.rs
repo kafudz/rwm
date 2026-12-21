@@ -58,6 +58,21 @@ pub struct Config {
     /// Seeds the runtime toggle (`Action::ToggleVacantTags`).
     pub hide_vacant_tags: bool,
     pub top_bar: bool,
+    /// Bar background opacity, 0 (transparent) to 255 (opaque). Values
+    /// below 255 blend the bar surface with whatever is behind it; the
+    /// compositor composites the bar window with OVER, so a translucent
+    /// bar needs depth 32 visuals on the bar window (handled in Bar).
+    pub bar_opacity: u8,
+    /// Show the focused window's title in the free bar area (Polybar-style
+    /// window-title module). Off by default to preserve the classic
+    /// empty-title-strip look.
+    pub show_window_title: bool,
+    /// Maximum title width in pixels (0 = use all free space). Longer
+    /// titles are ellipsized to fit.
+    pub title_max_width: u32,
+    /// Title format string; `{title}`/`{class}` placeholders are
+    /// substituted at draw time.
+    pub title_format: &'static str,
     /// Display DPI used for bar geometry. Bar-relative text and spacing scale
     /// separately from `bar_height / BASE_BAR_HEIGHT`.
     pub dpi: f32,
@@ -440,6 +455,10 @@ pub const DEFAULT_CONFIG: Config = Config {
     show_bar: true,
     hide_vacant_tags: false,
     top_bar: true,
+    bar_opacity: 255,
+    show_window_title: false,
+    title_max_width: 0,
+    title_format: "{title}",
     dpi: DEFAULT_DPI,
     bar_height: BASE_BAR_HEIGHT,
     status_gap: 7,

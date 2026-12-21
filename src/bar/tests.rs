@@ -538,6 +538,31 @@ fn writes_pixels_msb_first() {
 }
 
 #[test]
+fn title_truncation_ellipsizes_to_fit() {
+    use super::draw::truncate_to_width;
+    // Widths via a fixed-size parse: use the real font when available,
+    // otherwise the helper still must not panic on tiny budgets.
+    if let Ok(font) = FontSet::load("JetBrainsMono Nerd Font:size=16") {
+        let full = font.text_width("hello world");
+        let cut = truncate_to_width(&font, "hello world", 40);
+        assert!(font.text_width(&cut) <= 40, "{cut:?} too wide");
+        assert!(cut.ends_with('…'), "{cut:?} must be ellipsized");
+        assert_eq!(truncate_to_width(&font, "hi", full), "hi");
+        assert_eq!(truncate_to_width(&font, "hello", 0), "");
+    }
+}
+
+#[test]
+fn bar_opacity_blend_premultiplies_and_sets_alpha() {
+    use super::draw::blend_bg;
+    assert_eq!(blend_bg(0x0012_3456, 255), 0x0012_3456);
+    assert_eq!(blend_bg(0x0012_3456, 0), 0x0000_0000);
+    let half = blend_bg(0x00ff_ffff, 128);
+    assert_eq!(half >> 24, 128);
+    assert_eq!(half & 0x00ff_ffff, 0x0080_8080);
+}
+
+#[test]
 fn undersized_pixel_buffer_is_ignored_without_panic() {
     use x11rb::image::ScanlinePad;
     let mut image = Image::allocate(

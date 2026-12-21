@@ -130,6 +130,8 @@ pub struct Client {
     pub dismiss_on_outside_click: bool,
     pub never_focus: bool,
     pub title: String,
+    /// `WM_CLASS` class (second of the pair), for the bar title format.
+    pub class: String,
 }
 
 impl Client {
@@ -155,6 +157,7 @@ impl Client {
             dismiss_on_outside_click: false,
             never_focus: false,
             title: String::new(),
+            class: String::new(),
         }
     }
 

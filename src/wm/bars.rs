@@ -56,6 +56,12 @@ impl Wm {
         } else {
             0
         };
+        let (title, title_class) = self
+            .focused_client()
+            .and_then(|k| self.clients.get(k))
+            .filter(|c| c.monitor == mon_idx && c.is_visible_on(mon.selected_tags))
+            .map(|c| (c.title.as_str(), c.class.as_str()))
+            .unwrap_or(("", ""));
         let network_span = self.network_span(mon_idx);
         let active_popup = self
             .active_popup
@@ -78,6 +84,8 @@ impl Wm {
             systray_width,
             status_width,
             modules: &self.system_modules,
+            title,
+            title_class,
             is_selected,
             clock_text: &self.clock_text,
             network_text: &self.network_text,

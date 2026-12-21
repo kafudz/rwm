@@ -297,6 +297,7 @@ impl Wm {
 
         let title = self.read_client_title(window);
         let client = &mut self.clients[key];
+        client.class = class.to_owned();
         client.is_floating = result.floating || trans.is_some() || is_dock || is_dialog;
         client.dismiss_on_outside_click = self
             .config

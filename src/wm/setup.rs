@@ -34,6 +34,7 @@ impl Wm {
                     x,
                     y,
                     bg: self.config.colors.norm_bg,
+                    opacity: self.config.bar_opacity,
                 })?;
                 mon.bar_created = true;
             } else {
