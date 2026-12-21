@@ -563,6 +563,21 @@ fn bar_opacity_blend_premultiplies_and_sets_alpha() {
 }
 
 #[test]
+fn gradient_fills_rows_left_to_right() {
+    use super::draw::fill_horizontal_gradient;
+    let mut buf = vec![0u32; 3 * 2];
+    fill_horizontal_gradient(&mut buf, 3, 2, 0x0000_0000, 0x00ff_ffff);
+    // Row 0: black -> mid grey -> white; row 1 identical.
+    assert_eq!(buf[0], 0x0000_0000);
+    assert_eq!(buf[1], 0x007f_7f7f);
+    assert_eq!(buf[2], 0x00ff_ffff);
+    assert_eq!(buf[3..], buf[..3]);
+    // Degenerate sizes are no-ops, never panics.
+    fill_horizontal_gradient(&mut buf, 0, 2, 0, u32::MAX);
+    fill_horizontal_gradient(&mut buf, 3, 0, 0, u32::MAX);
+}
+
+#[test]
 fn undersized_pixel_buffer_is_ignored_without_panic() {
     use x11rb::image::ScanlinePad;
     let mut image = Image::allocate(

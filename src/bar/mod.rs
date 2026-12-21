@@ -112,6 +112,10 @@ pub struct Bar {
     workspace_font: Option<FontSet>,
     /// Optional separate font for the layout icons. `None` inherits `font`.
     layout_font: Option<FontSet>,
+    /// Optional per-module fonts (clock/title/status); `None` inherits `font`.
+    clock_font: Option<FontSet>,
+    title_font: Option<FontSet>,
+    status_font: Option<FontSet>,
     /// Effective display DPI (96.0 = 1.0x).
     pub dpi: f32,
     /// Combined DPI and configured-bar-height scale for bar dimensions.
@@ -177,6 +181,22 @@ impl Bar {
                 false,
             )?)
         };
+        // Per-module theme fonts: empty pattern inherits the main face.
+        let theme_font = |pattern: &str| -> Result<Option<FontSet>> {
+            if pattern.is_empty() || pattern == config.font {
+                Ok(None)
+            } else {
+                Ok(Some(FontSet::load_with_dpi(
+                    pattern,
+                    Some(scaled_font_size(pattern, None, bar_scale)),
+                    dpi,
+                    false,
+                )?))
+            }
+        };
+        let clock_font = theme_font(config.theme.clock_font)?;
+        let title_font = theme_font(config.theme.title_font)?;
+        let status_font = theme_font(config.theme.status_font)?;
 
         // Uses the configured height verbatim (scaled by DPI); zero
         // requests the font-derived height (`lrpad + 2`).
@@ -213,6 +233,9 @@ impl Bar {
             font,
             workspace_font,
             layout_font,
+            clock_font,
+            title_font,
+            status_font,
             dpi,
             scale,
             height,
@@ -234,6 +257,19 @@ impl Bar {
     /// Font used for the workspace/tag numbers.
     fn workspace_font(&self) -> &FontSet {
         self.workspace_font.as_ref().unwrap_or(&self.font)
+    }
+
+    /// Per-module theme fonts (clock/title/status); inherit `font`.
+    fn clock_font(&self) -> &FontSet {
+        self.clock_font.as_ref().unwrap_or(&self.font)
+    }
+
+    fn title_font(&self) -> &FontSet {
+        self.title_font.as_ref().unwrap_or(&self.font)
+    }
+
+    fn status_font(&self) -> &FontSet {
+        self.status_font.as_ref().unwrap_or(&self.font)
     }
 
     /// `lrpad`: the font height used for text padding and `TEXTW()`.
@@ -502,7 +538,7 @@ impl Bar {
         } = canvas;
         let pad_x = self.status_label_pad_x();
         let gap = self.status_label_gap();
-        let font = &self.font;
+        let font = self.status_font();
         let mut cx = x.saturating_add(self.status_label_left_pad() as i32);
         for label in text.split_whitespace() {
             let label_width = font.text_width(label);

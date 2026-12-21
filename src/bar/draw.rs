@@ -133,8 +133,19 @@ impl Bar {
         // Translucency: background pixels carry the configured alpha and
         // are blended toward black by the same factor (the compositor
         // composites depth-32 windows with OVER, so alpha does the rest).
+        // With a gradient configured, the initial fill becomes a
+        // left-to-right blend instead of the flat colour.
         let bg_pixel = blend_bg(c.norm_bg, config.bar_opacity);
         pixels.resize(width as usize * height as usize, bg_pixel);
+        if let Some((from, to)) = config.theme.gradient {
+            fill_horizontal_gradient(
+                &mut pixels,
+                width,
+                height,
+                blend_bg(from, config.bar_opacity),
+                blend_bg(to, config.bar_opacity),
+            );
+        }
 
         // Workspace numbers and layout icons may use their own face/size; the
         // status text keeps the main font. The bar height follows the main font.
@@ -171,8 +182,12 @@ impl Bar {
         };
 
         let mut x = 0i32;
-        state.draw_tags(&mut x);
-        state.draw_layout_symbol(&mut x);
+        if config.theme.show_tags {
+            state.draw_tags(&mut x);
+        }
+        if config.theme.show_layout {
+            state.draw_layout_symbol(&mut x);
+        }
         let status_x = state.draw_status_area(x);
         let NetworkLabels {
             network_left,
@@ -278,6 +293,23 @@ impl DrawState<'_> {
         );
     }
 
+    /// Polybar-style underline under a drawn box when themed on.
+    fn underline_box(&mut self, x: i32, w: u32) {
+        let Some(color) = self.config.theme.underline_color else {
+            return;
+        };
+        let h = self.config.theme.underline_height.max(1);
+        let y = (self.height as i32 - h as i32).max(0);
+        FontSet::fill_rect(
+            Canvas::new(&mut *self.pixels, self.width, self.height),
+            x,
+            y,
+            w,
+            h,
+            color,
+        );
+    }
+
     fn draw_tags(&mut self, x_out: &mut i32) {
         let width = self.width;
         let height = self.height;
@@ -309,6 +341,9 @@ impl DrawState<'_> {
             // second, so an urgent tag alternates inverted/normal.
             let invert = urgent_visible && urgent & mask != 0;
             self.text_box(x, w, label, TextColors { fg, bg, invert }, wfont, wlrpad);
+            if selected {
+                self.underline_box(x, w);
+            }
 
             if occupied & mask != 0 {
                 let boxs = (wlrpad / 9).max(1) as i32;
@@ -429,14 +464,15 @@ impl DrawState<'_> {
             self.draw_window_title(x, status_x);
         }
         if is_selected && status_reserved > 0 {
-            let external_width = if monitor.status_text.trim().is_empty() {
-                0
-            } else {
-                crate::util::effective_status_width(
-                    self.bar.text_width(&monitor.status_text),
-                    lrpad,
-                )
-            };
+            let external_width =
+                if !config.theme.show_status || monitor.status_text.trim().is_empty() {
+                    0
+                } else {
+                    crate::util::effective_status_width(
+                        self.bar.text_width(&monitor.status_text),
+                        lrpad,
+                    )
+                };
             if external_width > 0 {
                 let lpad = (lrpad / 2).saturating_sub(2);
                 self.bar.font.draw_text(
@@ -459,26 +495,29 @@ impl DrawState<'_> {
                     0
                 });
             let module_right = (width as i32 - gap).max(module_left);
-            if let Some(placements) = self.bar.status_module_placements_with_centering(
-                modules,
-                module_left,
-                module_right,
-                config.dynamic_center_module,
-            ) {
-                for placement in placements {
-                    if let Some(module) = modules.get(placement.index) {
-                        self.text_box(
-                            placement.x,
-                            placement.width,
-                            &module.text,
-                            TextColors {
-                                fg: module.foreground,
-                                bg: module.background,
-                                invert: false,
-                            },
-                            &self.bar.font,
-                            lrpad,
-                        );
+            if config.theme.show_modules {
+                if let Some(placements) = self.bar.status_module_placements_with_centering(
+                    modules,
+                    module_left,
+                    module_right,
+                    config.dynamic_center_module,
+                ) {
+                    for placement in placements {
+                        if let Some(module) = modules.get(placement.index) {
+                            self.text_box(
+                                placement.x,
+                                placement.width,
+                                &module.text,
+                                TextColors {
+                                    fg: module.foreground,
+                                    bg: module.background,
+                                    invert: false,
+                                },
+                                &self.bar.font,
+                                lrpad,
+                            );
+                            self.underline_box(placement.x, placement.width);
+                        }
                     }
                 }
             }
@@ -491,7 +530,8 @@ impl DrawState<'_> {
     /// window-title module): format substitution, max-width/space
     /// ellipsizing, and main-font rendering when enabled.
     fn draw_window_title(&mut self, x: i32, status_x: i32) {
-        if !self.config.show_window_title || self.title.is_empty() {
+        if !self.config.show_window_title || !self.config.theme.show_title || self.title.is_empty()
+        {
             return;
         }
         let free = (status_x - x).max(0) as u32;
@@ -515,14 +555,19 @@ impl DrawState<'_> {
         } else {
             free.min(self.config.title_max_width)
         };
-        let shown = truncate_to_width(&self.bar.font, &formatted, max_w);
+        let font = self.bar.title_font();
+        let shown = truncate_to_width(font, &formatted, max_w);
         if shown.is_empty() {
             return;
         }
-        let lrpad = self.bar.lrpad();
+        let lrpad = if self.config.theme.title_padding > 0 {
+            self.bar.scaled_px(self.config.theme.title_padding)
+        } else {
+            self.bar.lrpad()
+        };
         let lpad = (lrpad / 2).saturating_sub(2);
-        let tw = self.bar.text_width(&shown);
-        self.bar.font.draw_text(
+        let tw = font.text_width(&shown);
+        font.draw_text(
             Canvas::new(&mut *self.pixels, self.width, self.height),
             TextPlacement {
                 x,
@@ -546,7 +591,11 @@ impl DrawState<'_> {
         // status area. In dynamic-centre mode Caps Lock joins the clock/tray
         // group; otherwise it remains in the launcher/status control cluster.
         let mut right_limit = status_x;
-        let net = network_span.filter(|&(nx, _)| nx >= x);
+        let net = if self.config.theme.show_network {
+            network_span.filter(|&(nx, _)| nx >= x)
+        } else {
+            None
+        };
         let network_left = net.map(|(nx, nw)| {
             FontSet::fill_rect(
                 Canvas::new(&mut *self.pixels, width, height),
@@ -604,7 +653,7 @@ impl DrawState<'_> {
                 .bar
                 .status_icon_prefix_spans(net, status_x, tray, config, caps_lock);
             let (caps_x, caps_sz) = caps;
-            if !center_caps && caps_lock && caps_x >= x {
+            if !center_caps && caps_lock && caps_x >= x && config.theme.show_caps {
                 let glyph_color = c.sel_bg;
                 if let Some(glyph) = CAPS_ICON.chars().next() {
                     self.bar.font.draw_icon_at_baseline(
@@ -616,7 +665,7 @@ impl DrawState<'_> {
                 }
             }
             let (launcher_x, launcher_sz) = launcher;
-            if launcher_x >= x {
+            if launcher_x >= x && config.theme.show_launcher {
                 self.bar.font.draw_text(
                     Canvas::new(&mut *self.pixels, width, height),
                     TextPlacement {
@@ -732,8 +781,12 @@ impl DrawState<'_> {
         }
 
         let mut clock_overline = None;
-        if let Some((cx, cw)) = clock_span {
-            let left_pad = wlrpad / 2;
+        if let Some((cx, cw)) = clock_span.filter(|_| self.config.theme.show_clock) {
+            let left_pad = if self.config.theme.clock_padding > 0 {
+                self.bar.scaled_px(self.config.theme.clock_padding) / 2
+            } else {
+                wlrpad / 2
+            };
             let clock_sz = self.bar.clock_icon_size();
             let clock_gap = self.bar.clock_icon_gap();
             if let Some((tail, _)) = clock_text_parts(clock_text) {
@@ -752,12 +805,12 @@ impl DrawState<'_> {
                 let text_x = icon_x
                     .saturating_add(clock_sz as i32)
                     .saturating_add(clock_gap as i32);
-                let tail_width = self.bar.workspace_text_width(tail);
+                let tail_width = self.bar.clock_font().text_width(tail);
                 clock_overline = Some((
                     icon_x,
                     clock_overline_width_scaled(tail_width, clock_sz, clock_gap),
                 ));
-                self.wfont.draw_text(
+                self.bar.clock_font().draw_text(
                     Canvas::new(&mut *self.pixels, width, height),
                     TextPlacement {
                         x: text_x,
@@ -771,9 +824,9 @@ impl DrawState<'_> {
             } else {
                 clock_overline = Some((
                     cx.saturating_add(left_pad.min(i32::MAX as u32) as i32),
-                    self.bar.workspace_text_width(clock_text),
+                    self.bar.clock_font().text_width(clock_text),
                 ));
-                self.wfont.draw_text(
+                self.bar.clock_font().draw_text(
                     Canvas::new(&mut *self.pixels, width, height),
                     TextPlacement {
                         x: cx,
@@ -828,6 +881,17 @@ impl DrawState<'_> {
                 c.sel_bg,
             );
         }
+        // Permanent themed overline across the full bar width.
+        if let Some(color) = config.theme.overline_color {
+            FontSet::fill_rect(
+                Canvas::new(&mut *self.pixels, width, height),
+                0,
+                0,
+                width,
+                config.theme.overline_height,
+                color,
+            );
+        }
     }
 }
 
@@ -844,6 +908,50 @@ pub(crate) fn blend_bg(color: u32, opacity: u8) -> u32 {
         | (channel((color >> 16) & 0xff) << 16)
         | (channel((color >> 8) & 0xff) << 8)
         | channel(color & 0xff)
+}
+
+/// Fill a pixel buffer with a horizontal left-to-right colour gradient
+/// (each row identical, like Polybar's background gradient).
+pub(crate) fn fill_horizontal_gradient(
+    pixels: &mut [u32],
+    width: u32,
+    height: u32,
+    from: u32,
+    to: u32,
+) {
+    if width == 0 || height == 0 {
+        return;
+    }
+    let row = gradient_row(width, from, to);
+    for chunk in pixels.chunks_mut(width as usize) {
+        let n = chunk.len().min(row.len());
+        chunk[..n].copy_from_slice(&row[..n]);
+    }
+}
+
+fn gradient_row(width: u32, from: u32, to: u32) -> Vec<u32> {
+    let chan = |c: u32, shift: u32| (c >> shift) & 0xff;
+    let blend = |x: u32, shift: u32| -> u32 {
+        if width <= 1 {
+            chan(from, shift)
+        } else {
+            let a = u64::from(chan(from, shift));
+            let b = u64::from(chan(to, shift));
+            ((a * u64::from(width - 1 - x) + b * u64::from(x)) / u64::from(width - 1)) as u32
+        }
+    };
+    let alpha = |x: u32| -> u32 {
+        let a = u64::from((from >> 24) & 0xff);
+        let b = u64::from((to >> 24) & 0xff);
+        if width <= 1 {
+            a as u32
+        } else {
+            ((a * u64::from(width - 1 - x) + b * u64::from(x)) / u64::from(width - 1)) as u32
+        }
+    };
+    (0..width)
+        .map(|x| (alpha(x) << 24) | (blend(x, 16) << 16) | (blend(x, 8) << 8) | blend(x, 0))
+        .collect()
 }
 
 /// Ellipsize `text` to fit `max_width` pixels in `font` (Polybar-style

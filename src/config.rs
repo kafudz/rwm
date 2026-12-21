@@ -48,6 +48,41 @@ pub struct Colors {
     pub sel_border: u32,
 }
 
+/// Compile-time bar theming, Polybar-inspired. All fields have
+/// current-look defaults in `DEFAULT_CONFIG.theme`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BarTheme {
+    // Per-module visibility toggles (hide a module entirely when false).
+    pub show_tags: bool,
+    pub show_layout: bool,
+    pub show_title: bool,
+    pub show_clock: bool,
+    pub show_caps: bool,
+    pub show_launcher: bool,
+    pub show_network: bool,
+    pub show_status: bool,
+    pub show_modules: bool,
+    // Per-module fonts (empty = inherit `font`).
+    pub clock_font: &'static str,
+    pub title_font: &'static str,
+    pub status_font: &'static str,
+    // Per-module horizontal padding overrides (0 = auto from lrpad).
+    pub tags_padding: u32,
+    pub clock_padding: u32,
+    pub title_padding: u32,
+    pub status_padding: u32,
+    // Horizontal background gradient: `grad_from` at the left edge to
+    // `grad_to` at the right. `None` (default) = flat `norm_bg`.
+    pub gradient: Option<(u32, u32)>,
+    // Decorations drawn under text boxes (selected tag / modules).
+    pub underline_color: Option<u32>,
+    pub underline_height: u32,
+    // Decorations drawn over the bar top edge (popup anchor overline
+    // stays; this adds a permanent top accent when set).
+    pub overline_color: Option<u32>,
+    pub overline_height: u32,
+}
+
 pub struct Config {
     pub border_px: u16,
     /// Redirect windows through the built-in compositor and present complete
@@ -73,6 +108,9 @@ pub struct Config {
     /// Title format string; `{title}`/`{class}` placeholders are
     /// substituted at draw time.
     pub title_format: &'static str,
+    /// Bar theming (Polybar-style, compile-time): per-module toggles,
+    /// fonts, padding, and decorations. Defaults preserve the classic look.
+    pub theme: BarTheme,
     /// Display DPI used for bar geometry. Bar-relative text and spacing scale
     /// separately from `bar_height / BASE_BAR_HEIGHT`.
     pub dpi: f32,
@@ -459,6 +497,29 @@ pub const DEFAULT_CONFIG: Config = Config {
     show_window_title: false,
     title_max_width: 0,
     title_format: "{title}",
+    theme: BarTheme {
+        show_tags: true,
+        show_layout: true,
+        show_title: true,
+        show_clock: true,
+        show_caps: true,
+        show_launcher: true,
+        show_network: true,
+        show_status: true,
+        show_modules: true,
+        clock_font: "",
+        title_font: "",
+        status_font: "",
+        tags_padding: 0,
+        clock_padding: 0,
+        title_padding: 0,
+        status_padding: 0,
+        gradient: None,
+        underline_color: None,
+        underline_height: 2,
+        overline_color: None,
+        overline_height: 2,
+    },
     dpi: DEFAULT_DPI,
     bar_height: BASE_BAR_HEIGHT,
     status_gap: 7,
