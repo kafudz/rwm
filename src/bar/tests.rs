@@ -260,7 +260,7 @@ fn status_label_geometry_matches_compact_bar_spec() {
 
 #[test]
 fn clock_cell_and_gap_are_exact_at_96_dpi() {
-    assert_eq!(CLOCK_ICON_SIZE, 14);
+    assert_eq!(CLOCK_ICON_SIZE, 16);
     assert_eq!(CLOCK_ICON_GAP, 8);
     assert_eq!(
         clock_overline_width_scaled(40, CLOCK_ICON_SIZE, CLOCK_ICON_GAP),
@@ -289,7 +289,7 @@ fn launcher_sits_right_of_caps_with_balanced_gaps() {
     assert_eq!(LAUNCHER_GAP, 20);
     assert_eq!(LAUNCHER_NETWORK_GAP, 15);
     assert_eq!(LAUNCHER_ICON_SIZE, 14);
-    assert_eq!(CAPS_ICON_SIZE, 14);
+    assert_eq!(CAPS_ICON_SIZE, 16);
 
     // Status cluster box at 1700; its first label starts 2 px in. The
     // Without an active tray the Caps Lock-to-launcher gap is 20 px;
@@ -334,8 +334,8 @@ fn launcher_sits_right_of_caps_with_balanced_gaps() {
         1900
     );
 
-    // Caps Lock and launcher use matching 14 px cells. Drawing and mouse
-    // hit-testing share these exact dimensions.
+    // Caps Lock uses a 16 px cell, the launcher label a 14 px minimum.
+    // Drawing and mouse hit-testing share these exact dimensions.
     let (caps, launcher) = status_icon_prefix_spans_for(PrefixSpansInput {
         network_x: Some(1700),
         status_x: 1900,
@@ -348,10 +348,10 @@ fn launcher_sits_right_of_caps_with_balanced_gaps() {
         caps_tray_gap: 0,
         tray_launcher_gap: 0,
     });
-    assert_eq!(caps, (1639, 14));
+    assert_eq!(caps, (1637, 16));
     assert_eq!(launcher, (1673, 14));
 
-    // The 14 px cells leave the configured 20/15 px gaps and never overflow.
+    // The cells leave the configured 20/15 px gaps and never overflow.
     let (caps, launcher) = status_icon_prefix_spans_for(PrefixSpansInput {
         network_x: Some(i32::MIN),
         status_x: 0,
@@ -386,7 +386,7 @@ fn systray_is_reserved_between_caps_and_launcher() {
     });
     let tray_left = caps.0 + caps.1 as i32 + 10;
     let tray_right = tray_left + 48;
-    assert_eq!(caps.0, 1581);
+    assert_eq!(caps.0, 1579);
     assert_eq!(tray_left, 1605);
     assert_eq!(tray_right + LAUNCHER_GAP as i32, launcher.0);
     assert_eq!(launcher.0, 1673);

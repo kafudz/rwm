@@ -17,12 +17,13 @@ use crate::font::dpi_scale;
 use crate::network::status_text;
 
 pub const CLOCK_ICON: &str = "\u{f0150}";
-pub const CAPS_ICON: &str = "\u{f141e}";
+/// Lock glyph shown while Caps Lock is active (nf-fa-lock).
+pub const CAPS_ICON: &str = "\u{f023}";
 
 /// Preferred square layout/hit-test cell for the centered clock icon at 96 DPI.
-pub const CLOCK_ICON_SIZE: u32 = 14;
+pub const CLOCK_ICON_SIZE: u32 = 16;
 pub const CLOCK_ICON_GAP: u32 = 8;
-pub const CAPS_ICON_SIZE: u32 = 14;
+pub const CAPS_ICON_SIZE: u32 = 16;
 /// Visible space between the launcher icon and the first status label, which
 /// is drawn to its right.
 pub const LAUNCHER_NETWORK_GAP: u32 = 15;
