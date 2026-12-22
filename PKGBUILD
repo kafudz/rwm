@@ -1,7 +1,7 @@
 # Maintainer: koi (GitHub: kafudz)
 _pkgname=rwm
 pkgname=$_pkgname-git
-pkgver=0.2.22
+pkgver=0.2.23
 pkgrel=1
 pkgdesc="Dynamic window manager for X11 with a built-in status bar and screen locker"
 arch=('x86_64' 'aarch64')
@@ -45,7 +45,7 @@ sha256sums=('SKIP')
 pkgver() {
   cd "$pkgname"
   # Gracefully handle repositories with or without git tags
-  local _tag=$(git describe --tags --abbrev=0 2>/dev/null || echo "0.2.22")
+  local _tag=$(git describe --tags --abbrev=0 2>/dev/null || echo "0.2.23")
   local _commits=$(git rev-list --count HEAD)
   local _hash=$(git rev-parse --short HEAD)
   printf "%s.r%s.g%s" "${_tag#v}" "$_commits" "$_hash"
