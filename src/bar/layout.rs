@@ -126,11 +126,71 @@ pub(super) struct PrefixSpansInput {
     pub(super) left_pad: u32,
     pub(super) caps_launcher_gap: u32,
     pub(super) launcher_network_gap: u32,
+    /// Visible Caps Lock cell width; zero when Caps Lock is inactive or the
+    /// module is hidden, which still leaves the anchor used by the tray.
     pub(super) caps_size: u32,
     pub(super) launcher_size: u32,
+    /// Whether the launcher module is visible at all.
+    pub(super) launcher_visible: bool,
     pub(super) tray_width: u32,
     pub(super) caps_tray_gap: u32,
     pub(super) tray_launcher_gap: u32,
+}
+
+/// Total width reserved by the status area (external status text and/or
+/// native modules). Hidden modules contribute no width or inter-module gap.
+pub(crate) fn status_area_width_for<I>(
+    show_status: bool,
+    external_width: u32,
+    show_modules: bool,
+    module_widths: I,
+    module_gap: u32,
+) -> u32
+where
+    I: IntoIterator<Item = u32>,
+{
+    let external = if show_status { external_width } else { 0 };
+    if !show_modules {
+        return external;
+    }
+    let mut modules = 0u32;
+    let mut count = 0u32;
+    for width in module_widths {
+        if count > 0 {
+            modules = modules.saturating_add(module_gap);
+        }
+        modules = modules.saturating_add(width);
+        count = count.saturating_add(1);
+    }
+    if count == 0 {
+        return external;
+    }
+    let between = if external > 0 { module_gap } else { 0 };
+    external.saturating_add(between).saturating_add(modules)
+}
+
+/// Width of the visible left prefix (tags and layout symbol). Each hidden
+/// module contributes zero, matching drawing and click hit-testing.
+pub(crate) fn visible_prefix_width<I>(
+    show_tags: bool,
+    tag_widths: I,
+    show_layout: bool,
+    layout_width: u32,
+) -> i32
+where
+    I: IntoIterator<Item = u32>,
+{
+    let clamp = |v: u32| v.min(i32::MAX as u32) as i32;
+    let mut width = 0i32;
+    if show_tags {
+        for tag in tag_widths {
+            width = width.saturating_add(clamp(tag));
+        }
+    }
+    if show_layout {
+        width = width.saturating_add(clamp(layout_width));
+    }
+    width
 }
 
 /// Inputs to `center_module_layout_for_group`.
@@ -165,8 +225,14 @@ pub(crate) struct CenterCapsInput {
 ///
 /// `network_x` is the left edge of the status-label cluster; its first label is
 /// drawn `left_pad` pixels into that box. Without a status cluster the launcher
-/// sits `launcher_network_gap` pixels left of `status_x`.
-pub(super) fn status_icon_prefix_spans_for(input: PrefixSpansInput) -> ((i32, u32), (i32, u32)) {
+/// sits `launcher_network_gap` pixels left of `status_x`. Hidden modules
+/// collapse to zero width (launcher returns `None`) so drawing, hit-testing and
+/// the centre layout do not reserve space for them. Caps Lock still returns a
+/// zero-width anchor when hidden/inactive so after-Caps tray placement keeps its
+/// slot.
+pub(super) fn status_icon_prefix_spans_for(
+    input: PrefixSpansInput,
+) -> ((i32, u32), Option<(i32, u32)>) {
     let PrefixSpansInput {
         network_x,
         status_x,
@@ -175,27 +241,46 @@ pub(super) fn status_icon_prefix_spans_for(input: PrefixSpansInput) -> ((i32, u3
         launcher_network_gap,
         caps_size,
         launcher_size,
+        launcher_visible,
         tray_width,
         caps_tray_gap,
         tray_launcher_gap,
     } = input;
     let clamp = |v: u32| v.min(i32::MAX as u32) as i32;
-    let launcher_right = match network_x {
+    let base = match network_x {
         Some(nx) => nx.saturating_add(clamp(left_pad)),
         None => status_x,
-    }
-    .saturating_sub(clamp(launcher_network_gap));
-    let launcher_x = launcher_right.saturating_sub(clamp(launcher_size));
-    let caps_to_next_gap = if tray_width > 1 {
+    };
+    // Hidden modules still yield no box/width; the Caps slot keeps an anchor
+    // (possibly zero-width) for after-Caps tray placement.
+    let launcher = launcher_visible.then(|| {
+        let launcher_right = base.saturating_sub(clamp(launcher_network_gap));
+        (
+            launcher_right.saturating_sub(clamp(launcher_size)),
+            launcher_size,
+        )
+    });
+    let caps_to_next_gap = if launcher.is_some() {
+        if tray_width > 1 {
+            clamp(caps_tray_gap)
+                .saturating_add(clamp(tray_width))
+                .saturating_add(clamp(tray_launcher_gap))
+        } else {
+            clamp(caps_launcher_gap)
+        }
+    } else if tray_width > 1 {
+        // No launcher: the tray still sits between Caps Lock and the status
+        // cluster, using the control-to-status gap as its outer spacing.
         clamp(caps_tray_gap)
             .saturating_add(clamp(tray_width))
-            .saturating_add(clamp(tray_launcher_gap))
+            .saturating_add(clamp(launcher_network_gap))
     } else {
-        clamp(caps_launcher_gap)
+        clamp(launcher_network_gap)
     };
-    let caps_right = launcher_x.saturating_sub(caps_to_next_gap);
+    let caps_base = launcher.map_or(base, |(launcher_x, _)| launcher_x);
+    let caps_right = caps_base.saturating_sub(caps_to_next_gap);
     let caps_x = caps_right.saturating_sub(clamp(caps_size));
-    ((caps_x, caps_size), (launcher_x, launcher_size))
+    ((caps_x, caps_size), launcher)
 }
 
 /// Width of the clock's rendered content (the clock icon, its gap and the

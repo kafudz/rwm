@@ -33,7 +33,7 @@ const VOL_DOWN: &[&str] = &["pactl", "set-sink-volume", "@DEFAULT_SINK@", "-5%"]
 const VOL_MUTE: &[&str] = &["pactl", "set-sink-mute", "@DEFAULT_SINK@", "toggle"];
 const BRIGHTER: &[&str] = &["brightnessctl", "set", "10%+"];
 const DIMMER: &[&str] = &["brightnessctl", "set", "10%-"];
-pub const DEFAULT_TERMINAL: &str = "vexterm";
+pub const DEFAULT_TERMINAL: &str = "xterm";
 /// Window title identifying the scratchpad terminal (see `Action::ToggleScratchpad`).
 pub const SCRATCHPAD_TITLE: &str = "scratchpad";
 const TERM: &[&str] = &[DEFAULT_TERMINAL];
@@ -572,7 +572,7 @@ pub const DEFAULT_CONFIG: Config = Config {
         },
     ],
     dismiss_classes: &[],
-    scratchpad_cmd: &[DEFAULT_TERMINAL, "-t", SCRATCHPAD_TITLE],
+    scratchpad_cmd: &[DEFAULT_TERMINAL, "-T", SCRATCHPAD_TITLE],
     nmcli_cmd: "nmcli",
     pactl_cmd: "pactl",
     brightness_cmd: "brightnessctl",
@@ -808,8 +808,8 @@ mod tests {
     }
 
     #[test]
-    fn default_terminal_is_vexterm() {
-        assert_eq!(DEFAULT_TERMINAL, "vexterm");
+    fn default_terminal_is_installable_xterm() {
+        assert_eq!(DEFAULT_TERMINAL, "xterm");
         assert_eq!(TERM, &[DEFAULT_TERMINAL][..]);
     }
 

@@ -1,25 +1,43 @@
 name: Release
 
-# Runs on vX.Y.Z tags (see contrib/bump-version.sh). Builds the Arch
-# package with makepkg and publishes a GitHub Release carrying only the
-# .pkg.tar.zst (no bare binary asset).
+# Runs after CI succeeds for a vX.Y.Z tag (see contrib/bump-version.sh).
+# Building the Arch package with makepkg and publishing a GitHub Release
+# carrying only the .pkg.tar.zst (no bare binary asset) is gated on the
+# tag's CI run so a failing test/smoke/audit job never publishes a release.
 on:
-  push:
-    tags: ["v*.*.*"]
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
 
 permissions:
   contents: write
 
 jobs:
   release:
+    if: >
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      startsWith(github.event.workflow_run.head_branch, 'v')
     runs-on: ubuntu-latest
     container: archlinux:latest
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
     steps:
-      - uses: actions/checkout@v4
+      - name: Validate release tag
+        id: tag
+        env:
+          TAG: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          if ! printf '%s\n' "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "release: not a vX.Y.Z tag: $TAG" >&2
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
       - name: Create the GitHub Release (package attaches in the next job)
         # Pinned by commit SHA (v2.3.2): this job holds contents: write.
         uses: softprops/action-gh-release@72f2c25fcb47643c292f7107632f7a47c1df5cd8 # v2.3.2
         with:
+          tag_name: ${{ steps.tag.outputs.tag }}
           generate_release_notes: true
 
   package:
@@ -28,11 +46,19 @@ jobs:
     needs: release
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ needs.release.outputs.tag }}
       - name: Install build dependencies
         # makepkg resolves checkdepends (ttf-dejavu, fontconfig) too.
         run: pacman -Syu --noconfirm --needed base-devel rust pam clang git sudo ttf-dejavu fontconfig
-      - name: Build the Arch package (makepkg cannot run as root)
+      - name: Build the Arch package from the tagged source
+        env:
+          RELEASE_TAG: ${{ needs.release.outputs.tag }}
         run: |
+          # Normal VCS builds track main; releases must build the immutable
+          # tag source that CI just validated.
+          sed -i "s|#branch=main|#tag=$RELEASE_TAG|" PKGBUILD
+          grep -qF "#tag=$RELEASE_TAG" PKGBUILD
           useradd -m builder
           printf 'builder ALL=(ALL) NOPASSWD: ALL\n' > /etc/sudoers.d/builder
           chown -R builder:builder "$GITHUB_WORKSPACE"
@@ -41,4 +67,5 @@ jobs:
         # Pinned by commit SHA (v2.3.2): this job holds contents: write.
         uses: softprops/action-gh-release@72f2c25fcb47643c292f7107632f7a47c1df5cd8 # v2.3.2
         with:
+          tag_name: ${{ needs.release.outputs.tag }}
           files: "*.pkg.tar.zst"

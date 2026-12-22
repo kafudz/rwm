@@ -21,11 +21,19 @@ impl Wm {
         });
         let (status_width, controls_left, caps_right, clock_text_right) = match target {
             Some(idx) => {
-                let caps = self.caps_span(idx);
-                let tray_controls_left = if self.config.caps_lock_centered_with_clock() {
-                    self.launcher_span(idx).map(|(x, _)| x)
-                } else {
+                // Placement still needs an anchor when Caps is hidden so
+                // after-Caps mode can keep its slot; public spans stay hidden.
+                let caps = self.caps_anchor(idx);
+                let caps_centered =
+                    self.config.caps_lock_centered_with_clock() && self.config.theme.show_clock;
+                let tray_controls_left = if caps_centered {
+                    self.launcher_span(idx)
+                        .map(|(x, _)| x)
+                        .or_else(|| self.right_controls_left(idx))
+                } else if self.config.theme.show_caps {
                     caps.map(|(x, _)| x)
+                } else {
+                    self.right_controls_left(idx)
                 };
                 (
                     self.status_width(idx),

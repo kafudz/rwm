@@ -87,6 +87,7 @@ mod layout;
 
 pub use self::draw::BarDraw;
 pub(crate) use self::layout::CenterCapsInput;
+pub(crate) use self::layout::{status_area_width_for, visible_prefix_width};
 
 use self::layout::*;
 
@@ -124,6 +125,9 @@ pub struct Bar {
     /// Advance width of `M`, kept for callers that need a single-cell width.
     pub char_width: u32,
     depth: u8,
+    /// Whether the bar surface is depth-32 ARGB and must receive a global
+    /// opacity pass before upload. Fallback opaque bars stay untouched.
+    translucent: bool,
     /// Scratch frame reused across redraws so drawing a bar does not allocate
     /// a fresh multi-kilobyte buffer every time.
     pixel_buf: RefCell<Vec<u32>>,
@@ -227,6 +231,7 @@ impl Bar {
         } else {
             screen.root_depth
         };
+        let translucent = depth == 32;
 
         Ok(Self {
             gc,
@@ -241,6 +246,7 @@ impl Bar {
             height,
             char_width,
             depth,
+            translucent,
             pixel_buf: RefCell::new(Vec::new()),
             image: RefCell::new(None),
         })
@@ -407,15 +413,17 @@ impl Bar {
         systray_width: u32,
         config: &Config,
         caps_active: bool,
-    ) -> ((i32, u32), (i32, u32)) {
+    ) -> ((i32, u32), Option<(i32, u32)>) {
         let tray_width = if config.systray_after_caps_lock_active() {
             systray_width
         } else {
             0
         };
-        // Hidden while Caps Lock is inactive: zero width, so the span
-        // collapses to its right edge and the launcher keeps its place.
-        let caps_size = if caps_active {
+        // Hidden while Caps Lock is inactive or the module is toggled off:
+        // zero width, so visible controls need not leave a Caps gap. The
+        // returned anchor still lets after-Caps tray placement stay put when
+        // Caps is merely inactive (not configured hidden).
+        let caps_size = if caps_active && config.theme.show_caps {
             self.caps_icon_size()
         } else {
             0
@@ -428,6 +436,7 @@ impl Bar {
             launcher_network_gap: self.scaled_px(LAUNCHER_NETWORK_GAP),
             caps_size,
             launcher_size: self.launcher_label_width(),
+            launcher_visible: config.theme.show_launcher,
             tray_width,
             caps_tray_gap: self.scaled_px(config.systray_network_gap),
             tray_launcher_gap: self.scaled_px(LAUNCHER_GAP),
@@ -457,16 +466,8 @@ impl Bar {
         config: &Config,
         caps_active: bool,
     ) -> Option<(i32, u32)> {
-        Some(
-            self.status_icon_prefix_spans(
-                network_span,
-                status_x,
-                systray_width,
-                config,
-                caps_active,
-            )
-            .1,
-        )
+        self.status_icon_prefix_spans(network_span, status_x, systray_width, config, caps_active)
+            .1
     }
 
     /// Width of the right-aligned status-label cluster. Measurements use the

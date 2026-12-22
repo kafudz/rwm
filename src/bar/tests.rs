@@ -302,11 +302,13 @@ fn launcher_sits_right_of_caps_with_balanced_gaps() {
         launcher_network_gap: LAUNCHER_NETWORK_GAP,
         caps_size: 10,
         launcher_size: 10,
+        launcher_visible: true,
         tray_width: 0,
         caps_tray_gap: 0,
         tray_launcher_gap: 0,
     });
     assert_eq!(caps, (1647, 10));
+    let launcher = launcher.expect("visible launcher");
     assert_eq!(launcher, (1677, 10));
     assert_eq!(caps.0 + caps.1 as i32 + LAUNCHER_GAP as i32, launcher.0);
     assert_eq!(
@@ -323,11 +325,13 @@ fn launcher_sits_right_of_caps_with_balanced_gaps() {
         launcher_network_gap: LAUNCHER_NETWORK_GAP,
         caps_size: 10,
         launcher_size: 10,
+        launcher_visible: true,
         tray_width: 0,
         caps_tray_gap: 0,
         tray_launcher_gap: 0,
     });
     assert_eq!(caps, (1845, 10));
+    let launcher = launcher.expect("visible launcher");
     assert_eq!(launcher, (1875, 10));
     assert_eq!(
         launcher.0 + launcher.1 as i32 + LAUNCHER_NETWORK_GAP as i32,
@@ -344,12 +348,13 @@ fn launcher_sits_right_of_caps_with_balanced_gaps() {
         launcher_network_gap: LAUNCHER_NETWORK_GAP,
         caps_size: CAPS_ICON_SIZE,
         launcher_size: LAUNCHER_ICON_SIZE,
+        launcher_visible: true,
         tray_width: 0,
         caps_tray_gap: 0,
         tray_launcher_gap: 0,
     });
     assert_eq!(caps, (1637, 16));
-    assert_eq!(launcher, (1673, 14));
+    assert_eq!(launcher, Some((1673, 14)));
 
     // The cells leave the configured 20/15 px gaps and never overflow.
     let (caps, launcher) = status_icon_prefix_spans_for(PrefixSpansInput {
@@ -360,14 +365,39 @@ fn launcher_sits_right_of_caps_with_balanced_gaps() {
         launcher_network_gap: u32::MAX,
         caps_size: u32::MAX,
         launcher_size: u32::MAX,
+        launcher_visible: true,
         tray_width: 0,
         caps_tray_gap: 0,
         tray_launcher_gap: 0,
     });
     assert_eq!(caps.0, i32::MIN);
-    assert_eq!(launcher.0, i32::MIN);
+    assert_eq!(launcher.expect("visible launcher").0, i32::MIN);
     // The clock's width still excludes both leading status controls.
     assert_eq!(clock_overline_width_scaled(40, 10, 5), 10 + 5 + 40);
+}
+
+#[test]
+fn hidden_launcher_collapses_to_no_span_and_caps_keeps_status_gap() {
+    let (caps, launcher) = status_icon_prefix_spans_for(PrefixSpansInput {
+        network_x: Some(1700),
+        status_x: 1900,
+        left_pad: STATUS_LABEL_LEFT_PAD,
+        caps_launcher_gap: LAUNCHER_GAP,
+        launcher_network_gap: LAUNCHER_NETWORK_GAP,
+        caps_size: 10,
+        launcher_size: 10,
+        launcher_visible: false,
+        tray_width: 0,
+        caps_tray_gap: 0,
+        tray_launcher_gap: 0,
+    });
+    assert_eq!(launcher, None);
+    // Caps sits directly before the status cluster without a launcher gap.
+    assert_eq!(caps, (1677, 10));
+    assert_eq!(
+        caps.0 + caps.1 as i32 + LAUNCHER_NETWORK_GAP as i32,
+        1700 + STATUS_LABEL_LEFT_PAD as i32
+    );
 }
 
 #[test]
@@ -380,10 +410,12 @@ fn systray_is_reserved_between_caps_and_launcher() {
         launcher_network_gap: LAUNCHER_NETWORK_GAP,
         caps_size: CAPS_ICON_SIZE,
         launcher_size: LAUNCHER_ICON_SIZE,
+        launcher_visible: true,
         tray_width: 48,
         caps_tray_gap: 10,
         tray_launcher_gap: LAUNCHER_GAP,
     });
+    let launcher = launcher.expect("visible launcher");
     let tray_left = caps.0 + caps.1 as i32 + 10;
     let tray_right = tray_left + 48;
     assert_eq!(caps.0, 1579);
@@ -553,13 +585,56 @@ fn title_truncation_ellipsizes_to_fit() {
 }
 
 #[test]
-fn bar_opacity_blend_premultiplies_and_sets_alpha() {
-    use super::draw::blend_bg;
-    assert_eq!(blend_bg(0x0012_3456, 255), 0x0012_3456);
-    assert_eq!(blend_bg(0x0012_3456, 0), 0x0000_0000);
-    let half = blend_bg(0x00ff_ffff, 128);
+fn bar_opacity_premultiplies_and_sets_alpha() {
+    use super::draw::premultiply_pixel;
+    assert_eq!(premultiply_pixel(0x0012_3456, 255), 0x0012_3456);
+    assert_eq!(premultiply_pixel(0x0012_3456, 0), 0x0000_0000);
+    let half = premultiply_pixel(0x00ff_ffff, 128);
     assert_eq!(half >> 24, 128);
     assert_eq!(half & 0x00ff_ffff, 0x0080_8080);
+}
+
+#[test]
+fn bar_opacity_pass_preserves_drawn_boxes_and_antialiased_glyphs() {
+    use super::draw::{premultiply_frame, premultiply_pixel};
+    // A frame rendered as opaque RGB: background colour on the right and a
+    // white box drawn over it on the left (fill_rect strips alpha exactly
+    // like text/icons do). The global opacity pass must make both pixels
+    // translucent instead of losing the box/text alpha byte.
+    let mut frame = vec![0x0012_3456u32; 4];
+    FontSet::fill_rect(Canvas::new(&mut frame, 4, 1), 0, 0, 2, 1, 0x00ff_ffff);
+    premultiply_frame(&mut frame, 128);
+    assert_eq!(frame[0], (128 << 24) | (128 << 16) | (128 << 8) | 128);
+    assert_eq!(frame[1], frame[0]);
+    assert_eq!(frame[2], premultiply_pixel(0x0012_3456, 128));
+    assert_eq!(frame[3], frame[2]);
+    assert!(frame.iter().all(|pixel| pixel >> 24 == 128));
+
+    // Opaque frames are left untouched; zero opacity clears the frame.
+    let mut opaque = vec![0x0012_3456u32; 2];
+    premultiply_frame(&mut opaque, 255);
+    assert_eq!(opaque, vec![0x0012_3456u32; 2]);
+    let mut clear = vec![0x00ff_ffffu32; 1];
+    premultiply_frame(&mut clear, 0);
+    assert_eq!(clear, vec![0]);
+}
+
+#[test]
+fn hidden_status_components_contribute_no_width_or_gaps() {
+    assert_eq!(status_area_width_for(true, 100, true, [20, 30], 5), 160);
+    assert_eq!(status_area_width_for(false, 100, true, [20, 30], 5), 55);
+    assert_eq!(status_area_width_for(true, 100, false, [20, 30], 5), 100);
+    assert_eq!(status_area_width_for(false, 100, false, [20, 30], 5), 0);
+    assert_eq!(status_area_width_for(true, 0, true, [20, 30], 5), 55);
+    assert_eq!(status_area_width_for(true, 0, false, [20, 30], 5), 0);
+}
+
+#[test]
+fn hidden_tags_and_layout_contribute_no_prefix_width() {
+    assert_eq!(visible_prefix_width(true, [10, 20], true, 30), 60);
+    assert_eq!(visible_prefix_width(false, [10, 20], true, 30), 30);
+    assert_eq!(visible_prefix_width(true, [10, 20], false, 30), 30);
+    assert_eq!(visible_prefix_width(false, [10, 20], false, 30), 0);
 }
 
 #[test]

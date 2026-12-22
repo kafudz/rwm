@@ -37,6 +37,50 @@ impl Wm {
                 .is_some_and(|m| m.selected_tags & mask != 0)
     }
 
+    /// Visible width of the left tag/layout prefix on monitor `mon_idx`.
+    /// Hidden modules and hidden vacant tags contribute nothing, matching
+    /// drawing, click hit-testing and the centre-group boundary.
+    pub(crate) fn prefix_width(&self, mon_idx: usize) -> i32 {
+        let Some(monitor) = self.monitors.get(mon_idx) else {
+            return 0;
+        };
+        let occupied = self.occupied_tags(mon_idx);
+        let tag_widths = self
+            .config
+            .tags
+            .iter()
+            .enumerate()
+            .filter(|&(i, _)| self.tag_is_drawn(mon_idx, 1u32 << i, occupied))
+            .map(|(_, label)| {
+                self.bar
+                    .workspace_text_width(label)
+                    .saturating_add(self.bar.workspace_lrpad())
+            });
+        let symbol = monitor.layout().symbol();
+        crate::bar::visible_prefix_width(
+            self.config.theme.show_tags,
+            tag_widths,
+            self.config.theme.show_layout,
+            self.bar
+                .layout_text_width(symbol)
+                .saturating_add(self.bar.layout_lrpad()),
+        )
+    }
+
+    /// Left edge of the visible right-side control cluster (launcher, network
+    /// labels and external status/modules). Used by centred tray placement so
+    /// a hidden launcher does not let the tray overlap remaining controls.
+    pub(crate) fn right_controls_left(&self, mon_idx: usize) -> Option<i32> {
+        let mut left = self.status_x(mon_idx)?;
+        if let Some((nx, _)) = self.network_span(mon_idx) {
+            left = left.min(nx);
+        }
+        if let Some((lx, _)) = self.launcher_span(mon_idx) {
+            left = left.min(lx);
+        }
+        Some(left)
+    }
+
     pub fn draw_bar(&mut self, mon_idx: usize) {
         let Some(mon) = self.monitors.get(mon_idx) else {
             return;
@@ -170,7 +214,8 @@ impl Wm {
         }
     }
 
-    /// Space reserved for the root-window status text before the systray.
+    /// Space reserved for the root-window status text and native modules.
+    /// Hidden `show_status`/`show_modules` components reserve no width.
     pub fn status_width(&self, mon_idx: usize) -> u32 {
         let text = self
             .monitors
@@ -187,24 +232,18 @@ impl Wm {
         } else {
             &[]
         };
-        let module_width = modules.iter().fold(0u32, |sum, module| {
-            sum.saturating_add(
-                self.bar
-                    .text_width(&module.text)
-                    .saturating_add(self.bar.lrpad()),
-            )
+        let widths = modules.iter().map(|module| {
+            self.bar
+                .text_width(&module.text)
+                .saturating_add(self.bar.lrpad())
         });
-        let module_gaps =
-            (modules.len().saturating_sub(1) as u32).saturating_mul(self.bar.module_gap());
-        let between = if external > 0 && module_width > 0 {
-            self.bar.module_gap()
-        } else {
-            0
-        };
-        external
-            .saturating_add(module_width)
-            .saturating_add(module_gaps)
-            .saturating_add(between)
+        crate::bar::status_area_width_for(
+            self.config.theme.show_status,
+            external,
+            self.config.theme.show_modules,
+            widths,
+            self.bar.module_gap(),
+        )
     }
 
     /// Resolve a configured module click using the same rectangles as the
@@ -217,7 +256,8 @@ impl Wm {
         modifiers: u16,
     ) -> Option<Action> {
         let monitor = self.monitors.get(mon_idx)?;
-        if mon_idx != self.focused_monitor
+        if !self.config.theme.show_modules
+            || mon_idx != self.focused_monitor
             || self.system_modules.is_empty()
             || self.status_width(mon_idx) == 0
         {
@@ -237,28 +277,18 @@ impl Wm {
             .bar
             .scaled_px(self.config.status_gap)
             .min(bar_width.max(0) as u32) as i32;
-        // Match the renderer's tag + layout prefix when the status slot is
-        // wider than the remaining free area. This keeps hitboxes pixel-exact
-        // even on narrow monitors.
-        let mut content_left = 0i32;
-        let occupied = self.occupied_tags(mon_idx);
-        for (i, label) in self.config.tags.iter().enumerate() {
-            if self.tag_is_drawn(mon_idx, 1u32 << i, occupied) {
-                content_left = content_left.saturating_add(
-                    (self.bar.workspace_text_width(label) + self.bar.workspace_lrpad()) as i32,
-                );
-            }
-        }
-        let symbol = monitor.layout().symbol();
-        content_left = content_left
-            .saturating_add((self.bar.layout_text_width(symbol) + self.bar.layout_lrpad()) as i32);
+        // Match the renderer's visible tag + layout prefix when the status
+        // slot is wider than the remaining free area. This keeps hitboxes
+        // pixel-exact even on narrow monitors.
+        let content_left = self.prefix_width(mon_idx);
         let status_left = (bar_width - status_width - gap).max(content_left);
-        let external_width = if monitor.status_text.trim().is_empty() {
-            0
-        } else {
-            effective_status_width(self.bar.text_width(&monitor.status_text), self.bar.lrpad())
-                as i32
-        };
+        let external_width =
+            if !self.config.theme.show_status || monitor.status_text.trim().is_empty() {
+                0
+            } else {
+                effective_status_width(self.bar.text_width(&monitor.status_text), self.bar.lrpad())
+                    as i32
+            };
         let module_left = status_left
             + external_width
             + if external_width > 0 {
@@ -280,18 +310,21 @@ impl Wm {
     /// Box `(x, width)` of the right-aligned status-label cluster on monitor
     /// `mon_idx`, immediately left of the external status area.
     pub fn network_span(&self, mon_idx: usize) -> Option<(i32, u32)> {
-        if self.network_text.is_empty() {
+        if !self.config.theme.show_network || self.network_text.trim().is_empty() {
             return None;
         }
         let status_x = self.status_x(mon_idx)?;
         self.bar.network_span(status_x, &self.network_text)
     }
 
-    /// Box `(x, width)` of the Caps Lock indicator on monitor `mon_idx`. In the
-    /// default dynamic layout it is part of the centred Caps/clock/tray group;
-    /// legacy configurations keep it in the right-side control cluster.
-    pub fn caps_span(&self, mon_idx: usize) -> Option<(i32, u32)> {
-        if self.config.caps_lock_centered_with_clock() {
+    /// Shared Caps Lock anchor used by the renderer, hit-testing and the
+    /// after-Caps tray placement. It is independent of `show_caps` so a hidden
+    /// Caps indicator still leaves the tray's configured slot between the
+    /// right-side controls and status cluster (a zero-width Caps cell reserves
+    /// no width). Callers that only care about a visible control use
+    /// [`Self::caps_span`].
+    pub(crate) fn caps_anchor(&self, mon_idx: usize) -> Option<(i32, u32)> {
+        if self.config.caps_lock_centered_with_clock() && self.config.theme.show_clock {
             return self
                 .center_module_layout_for_monitor(mon_idx)
                 .and_then(|layout| layout.caps_span);
@@ -304,6 +337,17 @@ impl Wm {
             self.config,
             self.caps_lock,
         ))
+    }
+
+    /// Box `(x, width)` of the Caps Lock indicator on monitor `mon_idx`. In the
+    /// default dynamic layout it is part of the centred Caps/clock/tray group;
+    /// legacy configurations keep it in the right-side control cluster (`None`
+    /// when the Caps module is hidden).
+    pub fn caps_span(&self, mon_idx: usize) -> Option<(i32, u32)> {
+        if !self.config.theme.show_caps {
+            return None;
+        }
+        self.caps_anchor(mon_idx)
     }
 
     /// Box `(x, width)` of the launcher on monitor `mon_idx`, in the
@@ -329,18 +373,10 @@ impl Wm {
         mon_idx: usize,
     ) -> Option<CenterModuleLayout> {
         let monitor = self.monitors.get(mon_idx)?;
-        let occupied = self.occupied_tags(mon_idx);
-        let mut left = 0i32;
-        for (i, label) in self.config.tags.iter().enumerate() {
-            if self.tag_is_drawn(mon_idx, 1u32 << i, occupied) {
-                left = left.saturating_add(
-                    (self.bar.workspace_text_width(label) + self.bar.workspace_lrpad()) as i32,
-                );
-            }
+        if !self.config.theme.show_clock {
+            return None;
         }
-        let symbol = monitor.layout().symbol();
-        left = left
-            .saturating_add((self.bar.layout_text_width(symbol) + self.bar.layout_lrpad()) as i32);
+        let left = self.prefix_width(mon_idx);
 
         let network = self.network_span(mon_idx);
         let mut right = self.status_x(mon_idx)?;
@@ -348,8 +384,11 @@ impl Wm {
             right = right.min(network_x);
         }
 
-        let center_caps = self.config.caps_lock_centered_with_clock();
-        let legacy_caps = if center_caps {
+        // With the clock hidden the paired Caps Lock cell falls back to the
+        // right-side control cluster instead of disappearing with the group.
+        let center_caps =
+            self.config.caps_lock_centered_with_clock() && self.config.theme.show_clock;
+        let legacy_caps = if center_caps || !self.config.theme.show_caps {
             None
         } else {
             Some(self.bar.caps_span(
@@ -408,7 +447,11 @@ impl Wm {
                         full_width: monitor.bar_width,
                         tray_width: active_tray,
                         tray_gap,
-                        caps_width: self.bar.caps_icon_size(),
+                        caps_width: if self.config.theme.show_caps {
+                            self.bar.caps_icon_size()
+                        } else {
+                            0
+                        },
                         caps_gap: self.bar.scaled_px(self.config.systray_network_gap),
                     },
                     &self.clock_text,

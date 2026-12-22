@@ -411,91 +411,121 @@ fn handle_button(
         let occupied = wm.occupied_tags(idx);
         let mut cursor = 0i32;
         let mut tag_mask = 0u32;
-        let mut region = Click::WinTitle;
-        for (i, label) in wm.config.tags.iter().enumerate() {
-            // Hidden vacant tags occupy no bar width; the renderer skips
-            // them the same way, so hitboxes stay pixel-exact.
-            if !wm.tag_is_drawn(idx, 1u32 << i, occupied) {
-                continue;
+        // `None` means no visible bar module owns the click. In particular a
+        // hidden title must not turn clicks in the free strip into WinTitle.
+        let mut region: Option<Click> = None;
+        if wm.config.theme.show_tags {
+            for (i, label) in wm.config.tags.iter().enumerate() {
+                // Hidden vacant tags occupy no bar width; the renderer skips
+                // them the same way, so hitboxes stay pixel-exact.
+                if !wm.tag_is_drawn(idx, 1u32 << i, occupied) {
+                    continue;
+                }
+                // Uses TEXTW(), which is the Xft text extent plus lrpad.
+                let w = wm.bar.workspace_text_width(label) + lrpad;
+                if x >= cursor && x < cursor + w as i32 {
+                    region = Some(Click::TagBar);
+                    tag_mask = 1 << i;
+                    break;
+                }
+                cursor += w as i32;
             }
-            // Uses TEXTW(), which is the Xft text extent plus lrpad.
-            let w = wm.bar.workspace_text_width(label) + lrpad;
-            if x >= cursor && x < cursor + w as i32 {
-                region = Click::TagBar;
-                tag_mask = 1 << i;
-                break;
-            }
-            cursor += w as i32;
         }
-        if region == Click::WinTitle {
-            let layout_x = cursor;
+        let layout_x = cursor;
+        let left_end = if wm.config.theme.show_layout {
             let symbol = wm.monitors[idx].layout().symbol();
             let sw = wm.bar.layout_text_width(symbol) + wm.bar.layout_lrpad();
-            let left_end = layout_x + sw as i32;
-            if x < left_end {
-                if x >= layout_x {
-                    region = Click::LayoutSymbol;
+            let end = layout_x + sw as i32;
+            if region.is_none() && x >= layout_x && x < end {
+                region = Some(Click::LayoutSymbol);
+            }
+            end
+        } else {
+            layout_x
+        };
+        let title_visible = wm.config.show_window_title && wm.config.theme.show_title;
+        if region.is_none() && x >= left_end {
+            // The after-Caps, clock-following, or legacy before-status tray
+            // overlays the full bar; only far-right legacy placement shrinks
+            // the bar window.
+            let tray = if wm.config.systray_after_caps_lock_active()
+                || wm.config.systray_centered
+                || wm.config.systray_before_network
+            {
+                0
+            } else {
+                wm.systray_width_for(idx)
+            };
+            let barw = wm.monitors[idx].bar_width.saturating_sub(tray) as i32;
+            let statusw = wm.status_width(idx) as i32;
+            let gap = if statusw > 0 {
+                wm.bar
+                    .scaled_px(wm.config.status_gap)
+                    .min(wm.monitors[idx].bar_width) as i32
+            } else {
+                0
+            };
+            let network = wm.network_span(idx).filter(|&(nx, _)| nx >= left_end);
+            // Only the visible external status text owns StatusText clicks.
+            // Hidden status/modules reserve no width, and native modules are
+            // matched by `module_click_action` above, so a click on an absent
+            // module must not fall through to the external-status binding.
+            let status_left = (barw - statusw - gap).max(left_end);
+            let external_width = if wm.config.theme.show_status {
+                let text = &wm.monitors[idx].status_text;
+                if text.trim().is_empty() {
+                    0
+                } else {
+                    crate::util::effective_status_width(wm.bar.text_width(text), wm.bar.lrpad())
+                        as i32
                 }
             } else {
-                // The after-Caps, clock-following, or legacy before-status
-                // tray overlays the full bar; only far-right legacy placement
-                // shrinks the bar window.
-                let tray = if wm.config.systray_after_caps_lock_active()
-                    || wm.config.systray_centered
-                    || wm.config.systray_before_network
-                {
-                    0
-                } else {
-                    wm.systray_width_for(idx)
-                };
-                let barw = wm.monitors[idx].bar_width.saturating_sub(tray) as i32;
-                let statusw = wm.status_width(idx) as i32;
-                let gap = if statusw > 0 {
-                    wm.bar
-                        .scaled_px(wm.config.status_gap)
-                        .min(wm.monitors[idx].bar_width) as i32
-                } else {
-                    0
-                };
-                let network = wm.network_span(idx).filter(|&(nx, _)| nx >= left_end);
-                if x > barw - statusw - gap && x < barw - gap {
-                    region = Click::StatusText;
-                } else if network.is_some_and(|(nx, nw)| x >= nx && x < nx + nw as i32) {
-                    // Every textual status control keeps its existing popup;
-                    // a click in the gap goes to the nearest label.
-                    region = match wm.status_label_at(idx, x) {
-                        Some(StatusIcon::Volume) => Click::Volume,
-                        Some(StatusIcon::Battery) => Click::Battery,
-                        Some(StatusIcon::Bluetooth) => Click::Bluetooth,
-                        _ => Click::Network,
-                    };
-                } else if wm.launcher_span(idx).is_some_and(|(lx, lw)| {
-                    // A boolean hit test, not `else if let Some(..)`: the span
-                    // exists even when the click is elsewhere, and must not
-                    // swallow the clock's calendar click.
-                    lx >= left_end && x >= lx && x < lx + lw as i32
-                }) {
-                    region = Click::Launcher;
-                } else {
-                    // Use the exact shared centre-group geometry from the
-                    // renderer. Caps Lock, clock and tray are balanced together,
-                    // so the clock hitbox follows the group when its widths
-                    // change between redraws.
-                    let span = wm
-                        .center_module_layout_for_monitor(idx)
-                        .map(|layout| layout.clock_span)
-                        .filter(|(sx, sw)| {
-                            *sx >= left_end && sx.saturating_add(*sw as i32) <= barw
-                        });
-                    if let Some((cx, cw)) = span {
-                        let cx_end = cx.saturating_add(cw as i32);
-                        if x >= cx && x < cx_end {
-                            region = Click::Clock;
-                        }
+                0
+            };
+            if external_width > 0
+                && x >= status_left
+                && x < status_left.saturating_add(external_width)
+            {
+                region = Some(Click::StatusText);
+            } else if network.is_some_and(|(nx, nw)| x >= nx && x < nx + nw as i32) {
+                // Every textual status control keeps its existing popup;
+                // a click in the gap goes to the nearest label.
+                region = Some(match wm.status_label_at(idx, x) {
+                    Some(StatusIcon::Volume) => Click::Volume,
+                    Some(StatusIcon::Battery) => Click::Battery,
+                    Some(StatusIcon::Bluetooth) => Click::Bluetooth,
+                    _ => Click::Network,
+                });
+            } else if wm.launcher_span(idx).is_some_and(|(lx, lw)| {
+                // A boolean hit test, not `else if let Some(..)`: the span
+                // exists even when the click is elsewhere, and must not
+                // swallow the clock's calendar click.
+                lx >= left_end && x >= lx && x < lx + lw as i32
+            }) {
+                region = Some(Click::Launcher);
+            } else {
+                // Use the exact shared centre-group geometry from the
+                // renderer. Caps Lock, clock and tray are balanced together,
+                // so the clock hitbox follows the group when its widths
+                // change between redraws.
+                let span = wm
+                    .center_module_layout_for_monitor(idx)
+                    .map(|layout| layout.clock_span)
+                    .filter(|(sx, sw)| *sx >= left_end && sx.saturating_add(*sw as i32) <= barw);
+                if let Some((cx, cw)) = span {
+                    let cx_end = cx.saturating_add(cw as i32);
+                    if x >= cx && x < cx_end {
+                        region = Some(Click::Clock);
                     }
+                }
+                if region.is_none() && title_visible {
+                    region = Some(Click::WinTitle);
                 }
             }
         }
+        let Some(region) = region else {
+            return;
+        };
         let action = wm
             .config
             .buttons

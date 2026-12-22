@@ -130,20 +130,18 @@ impl Bar {
         // `resize` alone only fills *new* elements. Without clearing first,
         // text and boxes from the previous frame stay on screen.
         pixels.clear();
-        // Translucency: background pixels carry the configured alpha and
-        // are blended toward black by the same factor (the compositor
-        // composites depth-32 windows with OVER, so alpha does the rest).
-        // With a gradient configured, the initial fill becomes a
-        // left-to-right blend instead of the flat colour.
-        let bg_pixel = blend_bg(c.norm_bg, config.bar_opacity);
-        pixels.resize(width as usize * height as usize, bg_pixel);
+        // Always compose the frame as opaque RGB. Every primitive (boxes,
+        // glyphs, icons, gradients) ignores the alpha byte, so applying the
+        // configured opacity once after drawing is the only way to keep all
+        // of them visible and correctly premultiplied on a depth-32 bar.
+        pixels.resize(width as usize * height as usize, c.norm_bg & 0x00ff_ffff);
         if let Some((from, to)) = config.theme.gradient {
             fill_horizontal_gradient(
                 &mut pixels,
                 width,
                 height,
-                blend_bg(from, config.bar_opacity),
-                blend_bg(to, config.bar_opacity),
+                from & 0x00ff_ffff,
+                to & 0x00ff_ffff,
             );
         }
 
@@ -195,7 +193,9 @@ impl Bar {
             right_limit,
             net,
         } = state.draw_network_labels(x, status_x);
-        let center_caps = config.caps_lock_centered_with_clock();
+        // Without the clock, Caps Lock cannot live in the clock group; the
+        // legacy right-side cluster keeps it visible next to the launcher.
+        let center_caps = config.caps_lock_centered_with_clock() && config.theme.show_clock;
         let (caps_left, mut right_limit) =
             state.draw_caps_launcher(x, status_x, right_limit, net, center_caps);
 
@@ -222,7 +222,10 @@ impl Bar {
         let clock_overline = state.draw_clock(x, clock_span, dynamic_layout);
         state.draw_overlines(x, status_x, net, clock_overline, status_overline);
 
-        let pixels: &[u32] = state.pixels;
+        if self.translucent {
+            premultiply_frame(state.pixels.as_mut_slice(), config.bar_opacity);
+        }
+        let pixels: &[u32] = state.pixels.as_slice();
         self.upload_frame(conn, monitor.bar_window, pixels, width, height)
     }
 
@@ -455,7 +458,7 @@ impl DrawState<'_> {
         };
         let status_x = (width as i32 - status_reserved as i32 - gap).max(x);
 
-        if status_x > x {
+        if status_x > x && config.show_window_title && config.theme.show_title {
             FontSet::fill_rect(
                 Canvas::new(&mut *self.pixels, width, height),
                 x,
@@ -677,23 +680,35 @@ impl DrawState<'_> {
                     );
                 }
             }
-            let (launcher_x, launcher_sz) = launcher;
-            if launcher_x >= x && config.theme.show_launcher {
-                self.bar.font.draw_text(
-                    Canvas::new(&mut *self.pixels, width, height),
-                    TextPlacement {
-                        x: launcher_x,
-                        y: 0,
-                        width: launcher_sz,
-                        lpad: 0,
-                    },
-                    LAUNCHER_LABEL,
-                    c.norm_fg,
-                );
+            let launcher_x = launcher.map(|(lx, _)| lx);
+            if let Some((launcher_x, launcher_sz)) = launcher {
+                if launcher_x >= x && config.theme.show_launcher {
+                    self.bar.font.draw_text(
+                        Canvas::new(&mut *self.pixels, width, height),
+                        TextPlacement {
+                            x: launcher_x,
+                            y: 0,
+                            width: launcher_sz,
+                            lpad: 0,
+                        },
+                        LAUNCHER_LABEL,
+                        c.norm_fg,
+                    );
+                }
             }
-            let right_control_x = if center_caps { launcher_x } else { caps_x };
-            right_limit = right_limit.min(right_control_x.max(0));
-            (!center_caps).then_some(caps_x)
+            // A hidden module contributes no right-side reservation: when
+            // Caps is toggled off the launcher (if visible) becomes the
+            // boundary, and when the launcher is hidden too the status area
+            // remains the only constraint.
+            let right_control_x = if center_caps || !config.theme.show_caps {
+                launcher_x
+            } else {
+                Some(caps_x)
+            };
+            if let Some(right_control_x) = right_control_x {
+                right_limit = right_limit.min(right_control_x.max(0));
+            }
+            (!center_caps && config.theme.show_caps).then_some(caps_x)
         };
 
         (caps_left, right_limit)
@@ -710,6 +725,9 @@ impl DrawState<'_> {
         let clock_text = self.clock_text;
         let full_width = self.monitor.bar_width;
         let width = self.width;
+        if !config.theme.show_clock {
+            return (None, None);
+        }
         // The dynamic center module anchors the clock (and in legacy mode its
         // tray) to the monitor midpoint. In after-Caps mode, the separate tray
         // is accounted for by the right-side control cluster. Drawing and click
@@ -734,7 +752,11 @@ impl DrawState<'_> {
                         full_width: width,
                         tray_width: active_tray,
                         tray_gap,
-                        caps_width: self.bar.caps_icon_size(),
+                        caps_width: if config.theme.show_caps {
+                            self.bar.caps_icon_size()
+                        } else {
+                            0
+                        },
                         caps_gap: self.bar.scaled_px(config.systray_network_gap),
                     },
                     clock_text,
@@ -778,7 +800,7 @@ impl DrawState<'_> {
         let wlrpad = self.wlrpad;
         let clock_text = self.clock_text;
         if let Some((caps_x, caps_sz)) = dynamic_layout.and_then(|layout| layout.caps_span) {
-            if caps_x >= x {
+            if caps_x >= x && self.config.theme.show_caps {
                 // The centre layout only reports a Caps span while Caps
                 // Lock is active, so this is always the locked indicator.
                 let glyph_color = c.sel_bg;
@@ -886,7 +908,7 @@ impl DrawState<'_> {
             let (_, launcher) =
                 self.bar
                     .status_icon_prefix_spans(net, status_x, tray, config, caps_active);
-            (launcher.0 >= x).then_some(launcher)
+            launcher.filter(|(lx, _)| *lx >= x)
         };
         let overline = popup_overline_span(
             active_popup,
@@ -918,10 +940,10 @@ impl DrawState<'_> {
     }
 }
 
-/// Background pixel for the bar at the configured opacity: premultiplied
-/// toward black (matching OVER compositing of an ARGB surface) with the
-/// alpha byte set when translucent. At 255 this is the plain colour.
-pub(crate) fn blend_bg(color: u32, opacity: u8) -> u32 {
+/// Convert one opaque RGB pixel to a premultiplied ARGB pixel at `opacity`.
+/// At 255 this is the plain RGB colour (the alpha byte stays clear so depth-24
+/// uploads remain unchanged).
+pub(crate) fn premultiply_pixel(color: u32, opacity: u8) -> u32 {
     if opacity == 255 {
         return color & 0x00ff_ffff;
     }
@@ -931,6 +953,18 @@ pub(crate) fn blend_bg(color: u32, opacity: u8) -> u32 {
         | (channel((color >> 16) & 0xff) << 16)
         | (channel((color >> 8) & 0xff) << 8)
         | channel(color & 0xff)
+}
+
+/// Apply the bar opacity to a fully composed RGB frame. Every primitive is
+/// rendered opaque first, then each pixel is premultiplied and receives the
+/// same alpha byte, matching OVER compositing of the depth-32 bar surface.
+pub(crate) fn premultiply_frame(pixels: &mut [u32], opacity: u8) {
+    if opacity == 255 {
+        return;
+    }
+    for pixel in pixels {
+        *pixel = premultiply_pixel(*pixel, opacity);
+    }
 }
 
 /// Fill a pixel buffer with a horizontal left-to-right colour gradient

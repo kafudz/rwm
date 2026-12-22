@@ -1,7 +1,7 @@
 //! Test helper for `contrib/smoke-test.sh`: a plain managed window named
 //! `smokewin` that stays up until killed. Used when no real terminal is
-//! available (xterm hangs silently in bare containers; vexterm is not
-//! packaged). Not installed by the PKGBUILD; built only for the smoke test.
+//! available (some terminals hang or are unavailable in bare containers).
+//! Not installed by the PKGBUILD; built only for the smoke test.
 
 use std::time::Duration;
 

@@ -1,10 +1,17 @@
 //! Native screen locker: `rwm --lock`, spawned by the system popup's
-//! Lock action (or by hand). A fullscreen override-redirect window is
-//! mapped immediately (covering the desktop), then keyboard and pointer
-//! grabs are acquired with retries; password input is accepted only once
-//! both grabs succeed. Verification goes through PAM (dedicated
-//! `rwm` service when installed, otherwise `login`). No external
-//! locker is involved unless `Config::lock_cmd` names one.
+//! Lock action (or by hand). The keyboard grab is acquired first with
+//! retries, then a fullscreen override-redirect cover is mapped and the
+//! pointer grab is acquired; password input is accepted only once both
+//! grabs succeed. Verification goes through PAM (dedicated `rwm` service
+//! when installed, otherwise `login`). No external locker is involved
+//! unless `Config::lock_cmd` names one.
+//!
+//! Trade-off: during a brief keyboard-grab retry (for example while another
+//! popup is releasing its grab) the screen is not yet covered, exactly as
+//! before the locker started. Mapping first would hide that window but would
+//! expose a mapped window that can still deliver keystrokes to the session;
+//! if the grab never succeeds the cover is still mapped fail-closed and grabs
+//! are retried.
 //!
 //! Safety properties, mirroring slock: input goes nowhere else while
 //! grabbed, a wrong password costs PAM's failure delay before the next
