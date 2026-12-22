@@ -96,14 +96,17 @@ xdotool key --clearmodifiers alt+shift+Tab
 sleep 0.5
 kill -0 "$WM_PID" 2>/dev/null || fail "WM died during workspace cycling"
 
-# A managed client appears and can be closed. Prefer the configured default
-# terminal (xterm, installable from Arch extra); otherwise fall back to the
+# A managed client appears and can be closed. Prefer the configured terminals
+# (xterm, then the optional vexterm fallback); otherwise fall back to the
 # built-in smoke-client helper, which maps a plain named window with no
 # font/pty dependencies.
 SMOKE_CLIENT_BIN=""
 SMOKE_CLIENT_ARGS=""
 if command -v xterm >/dev/null 2>&1; then
     SMOKE_CLIENT_BIN=$(command -v xterm)
+    SMOKE_CLIENT_ARGS="-T smokewin -e sleep 15"
+elif command -v vexterm >/dev/null 2>&1; then
+    SMOKE_CLIENT_BIN=$(command -v vexterm)
     SMOKE_CLIENT_ARGS="-T smokewin -e sleep 15"
 elif [ -n "${SMOKE_CLIENT:-}" ] && [ -x "$SMOKE_CLIENT" ]; then
     SMOKE_CLIENT_BIN=$SMOKE_CLIENT

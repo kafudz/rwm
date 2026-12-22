@@ -18,8 +18,8 @@ pub struct DesktopApp {
     pub search_lower: Vec<char>,
 }
 
-pub(super) fn terminal_argv(command: &[String]) -> Vec<String> {
-    let mut args = vec![DEFAULT_TERMINAL.to_owned(), "-e".to_owned()];
+pub(super) fn terminal_argv_for(terminal: &str, command: &[String]) -> Vec<String> {
+    let mut args = vec![terminal.to_owned(), "-e".to_owned()];
     args.extend(command.iter().cloned());
     args
 }
@@ -46,7 +46,7 @@ impl DesktopApp {
             return;
         }
         let mut argv = if self.terminal {
-            terminal_argv(&self.argv)
+            terminal_argv_for(crate::config::terminal_program(), &self.argv)
         } else {
             self.argv.clone()
         };

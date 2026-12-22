@@ -1,17 +1,20 @@
 use super::*;
+use crate::config::{DEFAULT_TERMINAL, OPTIONAL_TERMINAL};
 
 #[test]
-fn terminal_desktop_entries_use_xterm() {
+fn terminal_desktop_entries_use_xterm_or_optional_vexterm() {
     let command = vec!["top".to_owned(), "-b".to_owned()];
-    assert_eq!(
-        terminal_argv(&command),
-        vec![
-            "xterm".to_owned(),
-            "-e".to_owned(),
-            "top".to_owned(),
-            "-b".to_owned()
-        ]
-    );
+    for terminal in [DEFAULT_TERMINAL, OPTIONAL_TERMINAL] {
+        assert_eq!(
+            terminal_argv_for(terminal, &command),
+            vec![
+                terminal.to_owned(),
+                "-e".to_owned(),
+                "top".to_owned(),
+                "-b".to_owned()
+            ]
+        );
+    }
 }
 
 #[test]

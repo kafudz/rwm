@@ -39,7 +39,8 @@ feature (a popup section or status icon); the window manager keeps
 running. Program names are `Config` fields in `src/config.rs` (`nmcli_cmd`,
 `pactl_cmd`, …), so wrappers or alternatives can be substituted there:
 
-- `xterm` — default terminal (`Mod+Return`, `Terminal=true` apps; install `xterm` from Arch extra)
+- `xterm` — default terminal (`Mod+Return`, scratchpad, `Terminal=true` apps; install `xterm` from Arch extra)
+- `vexterm` — optional fallback terminal used automatically when `xterm` is not installed (same `-T`/`-e` interface)
 - `nmcli` (NetworkManager) — Wi-Fi/ethernet status and network popup;
   `nm-connection-editor` for the connection editor button
 - `pactl` (PipeWire/PulseAudio) — volume display and keys
@@ -74,8 +75,7 @@ There is deliberately no runtime configuration file (no `config.toml`):
 configuration is compile-time only. Edit `src/config.rs`, rebuild with
 `cargo build --release`, reinstall, and restart (`Mod+Shift+r` restarts
 in place). Keybindings, colours, fonts, rules and layouts all live there,
-as do the external tool program names listed above. `Mod` is `Alt`; `Mod+Return` opens `xterm` (also used for
-`.desktop` entries with `Terminal=true`), `Mod+p` opens the menu, and
+as do the external tool program names listed above. `Mod` is `Alt`; `Mod+Return` opens `xterm` when installed, or the optional `vexterm` fallback when only that is available (both are also used for `.desktop` entries with `Terminal=true`), `Mod+p` opens the menu, and
 `Mod+Shift+q` quits.
 
 Layouts: `Mod+t` tiling, `Mod+f` floating, `Mod+m` monocle, `Mod+g` tiling with 12 px

@@ -1,10 +1,37 @@
 //! Geometry and tag helpers shared by layouts and the window manager.
 
 #![allow(clippy::cast_possible_truncation)]
+use std::env;
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use rustix::event::{poll, PollFd, PollFlags, Timespec};
 use x11rb::rust_connection::RustConnection;
+
+/// Whether `name` is an executable path or resolves to one in `PATH`.
+pub(crate) fn executable_exists(name: &str) -> bool {
+    if name.contains('/') {
+        is_executable(Path::new(name))
+    } else {
+        find_in_path(name).is_some()
+    }
+}
+
+/// Resolve a bare command name against `PATH` to an executable file.
+pub(crate) fn find_in_path(name: &str) -> Option<PathBuf> {
+    let path = env::var_os("PATH")?;
+    env::split_paths(&path)
+        .map(|dir| dir.join(name))
+        .find(|candidate| is_executable(candidate))
+}
+
+pub(crate) fn is_executable(path: &Path) -> bool {
+    fs::metadata(path)
+        .map(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+        .unwrap_or(false)
+}
 
 /// Sleep in the kernel until the X11 socket is readable or `timeout` expires.
 ///

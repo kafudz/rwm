@@ -35,7 +35,7 @@ use x11rb::protocol::Event;
 use x11rb::rust_connection::RustConnection;
 
 use crate::bar::write_pixels;
-use crate::config::{DEFAULT_CONFIG, DEFAULT_TERMINAL};
+use crate::config::DEFAULT_CONFIG;
 use crate::font::{Canvas, FontSet, TextPlacement};
 use crate::keys::{KeyMap, MenuMode, CLEANMASK, CONTROL, MOD4, SHIFT};
 use crate::present;

@@ -34,9 +34,30 @@ const VOL_MUTE: &[&str] = &["pactl", "set-sink-mute", "@DEFAULT_SINK@", "toggle"
 const BRIGHTER: &[&str] = &["brightnessctl", "set", "10%+"];
 const DIMMER: &[&str] = &["brightnessctl", "set", "10%-"];
 pub const DEFAULT_TERMINAL: &str = "xterm";
+/// Optional second terminal used automatically when `DEFAULT_TERMINAL` is not
+/// installed. Both xterm and vexterm accept the `-T` and `-e` flags used by
+/// the terminal bindings, scratchpad and `Terminal=true` menu entries.
+pub const OPTIONAL_TERMINAL: &str = "vexterm";
+/// Terminals tried in preference order when launching a terminal window.
+pub const TERMINALS: &[&str] = &[DEFAULT_TERMINAL, OPTIONAL_TERMINAL];
 /// Window title identifying the scratchpad terminal (see `Action::ToggleScratchpad`).
 pub const SCRATCHPAD_TITLE: &str = "scratchpad";
 const TERM: &[&str] = &[DEFAULT_TERMINAL];
+
+/// Pick the preferred terminal that is actually installed, falling back to
+/// [`OPTIONAL_TERMINAL`] when the default is missing. If neither is installed,
+/// return the preferred name so the spawn error reports it.
+pub fn terminal_program() -> &'static str {
+    select_terminal(crate::util::executable_exists)
+}
+
+fn select_terminal(available: impl Fn(&str) -> bool) -> &'static str {
+    TERMINALS
+        .iter()
+        .copied()
+        .find(|terminal| available(terminal))
+        .unwrap_or(DEFAULT_TERMINAL)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Colors {
@@ -810,7 +831,20 @@ mod tests {
     #[test]
     fn default_terminal_is_installable_xterm() {
         assert_eq!(DEFAULT_TERMINAL, "xterm");
+        assert_eq!(OPTIONAL_TERMINAL, "vexterm");
+        assert_eq!(TERMINALS, &[DEFAULT_TERMINAL, OPTIONAL_TERMINAL][..]);
         assert_eq!(TERM, &[DEFAULT_TERMINAL][..]);
+    }
+
+    #[test]
+    fn optional_vexterm_works_beside_xterm() {
+        assert_eq!(select_terminal(|name| name == "xterm"), "xterm");
+        assert_eq!(select_terminal(|name| name == "vexterm"), "vexterm");
+        assert_eq!(
+            select_terminal(|name| name == "xterm" || name == "vexterm"),
+            "xterm"
+        );
+        assert_eq!(select_terminal(|_| false), DEFAULT_TERMINAL);
     }
 
     #[test]

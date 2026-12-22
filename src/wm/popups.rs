@@ -7,7 +7,12 @@ impl Wm {
         if argv.is_empty() {
             return;
         }
-        match Command::new(argv[0])
+        let program = if argv[0] == crate::config::DEFAULT_TERMINAL {
+            crate::config::terminal_program()
+        } else {
+            argv[0]
+        };
+        match Command::new(program)
             .args(&argv[1..])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -15,7 +20,7 @@ impl Wm {
             .spawn()
         {
             Ok(child) => Self::track_child(child),
-            Err(e) => tracing::error!("failed to spawn {:?}: {e}", argv[0]),
+            Err(e) => tracing::error!("failed to spawn {:?}: {e}", program),
         }
     }
 

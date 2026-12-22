@@ -17,6 +17,7 @@ checkdepends=('ttf-dejavu' 'fontconfig')
 
 optdepends=(
   'xterm: default terminal bound to Mod+Return and Terminal=true applications'
+  'vexterm: optional fallback terminal used automatically when xterm is not installed'
   'xorg-xinit: for starting the X server and WM via startx'
   'networkmanager: Wi-Fi/ethernet status and network popup (nmcli)'
   'libpulse: volume status and controls (pactl)'
