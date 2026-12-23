@@ -1,0 +1,74 @@
+# Maintainer: koi (GitHub: kafudz)
+# Builds the working tree on disk (uncommitted changes included).
+# Usage: cd packaging/local && makepkg -si
+# It lives here because makepkg's $srcdir is ./src, which at the repository
+# root would be the Rust source directory.
+pkgname=rwm-local
+pkgver=0.2.23
+pkgrel=1
+pkgdesc="Dynamic window manager for X11 with a built-in status bar and screen locker"
+arch=('x86_64' 'aarch64')
+url="https://github.com/kafudz/rwm"
+license=('MIT')
+depends=('glibc' 'gcc-libs' 'pam')
+makedepends=('cargo' 'clang')
+checkdepends=('ttf-dejavu' 'fontconfig')
+optdepends=(
+  'xterm: default terminal bound to Mod+Return and Terminal=true applications'
+  'vexterm: optional fallback terminal used automatically when xterm is not installed'
+  'xorg-xinit: for starting the X server and WM via startx'
+  'networkmanager: Wi-Fi/ethernet status and network popup (nmcli)'
+  'libpulse: volume status and controls (pactl)'
+  'brightnessctl: brightness keys and system popup'
+  'bluez-utils: Bluetooth status icon and popup (bluetoothctl)'
+  'i3lock: external screen locker alternative (the built-in PAM locker is the default)'
+  'libnotify: desktop notifications (notify-send)'
+)
+provides=('rwm')
+conflicts=('rwm')
+backup=('etc/pam.d/rwm')
+options=('!strip' '!lto' '!debug')
+source=()
+
+pkgver() {
+  awk -F'"' '/^version = / {print $2; exit}' "$startdir/../../Cargo.toml"
+}
+
+_env() {
+  cd "$srcdir/rwm"
+  export CARGO_TARGET_DIR="$srcdir/target"
+  export RUSTUP_TOOLCHAIN=stable
+  unset RUSTFLAGS DEBUG_RUSTFLAGS CARGO_ENCODED_RUSTFLAGS
+}
+
+prepare() {
+  # Fresh copy each time, so deleted files don't linger.
+  rm -rf "$srcdir/rwm"
+  mkdir -p "$srcdir/rwm"
+  local f
+  for f in Cargo.toml Cargo.lock LICENSE README.md src examples contrib; do
+    cp -a "$startdir/../../$f" "$srcdir/rwm/"
+  done
+  _env
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  _env
+  cargo build --frozen --release
+}
+
+check() {
+  _env
+  cargo test --frozen --release
+}
+
+package() {
+  cd "$srcdir/rwm"
+  install -Dm755 "$srcdir/target/release/rwm" "$pkgdir/usr/bin/rwm"
+  install -Dm755 contrib/rwm-session "$pkgdir/usr/bin/rwm-session"
+  install -Dm644 contrib/rwm.desktop "$pkgdir/usr/share/xsessions/rwm.desktop"
+  install -Dm644 contrib/pam.d/rwm "$pkgdir/etc/pam.d/rwm"
+  install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

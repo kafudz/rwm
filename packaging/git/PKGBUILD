@@ -35,7 +35,7 @@ conflicts=("$_pkgname")
 options=('!strip' '!lto' '!debug')
 
 # Override to build from a local clone (committed state only), e.g.:
-#   _repo=file:///home/koi/Github/rwm makepkg -sri
+#   cd packaging/git && _repo=file:///home/koi/Github/rwm makepkg -sri
 _repo=${_repo:-$url.git}
 # VCS package: tracks main and regenerates pkgver from git history in
 # pkgver() below, so checksums are SKIP (a moving branch has no fixed hash).

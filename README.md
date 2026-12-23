@@ -26,6 +26,20 @@ Run it from `~/.xinitrc` with `exec rwm`. The display-manager session
 (`contrib/rwm-session`, installed as `rwm-session` by the PKGBUILD)
 runs `~/.xinitrc` when present and falls back to starting `rwm` directly.
 
+### Arch package from your local tree
+
+```sh
+cd packaging/local
+makepkg -si
+```
+
+This packages the files as they are on disk, including uncommitted changes,
+as `rwm-local`.
+
+To package the latest committed `main` as `rwm-git` instead, run `makepkg -si`
+in `packaging/git`. Neither PKGBUILD sits at the repository root, because
+makepkg's work directory there would be `src/`, the Rust sources.
+
 ## Runtime dependencies
 
 Required: an X11 server (Xorg or compatible) and system fonts (`fontdb`
