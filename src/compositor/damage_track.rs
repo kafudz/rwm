@@ -155,8 +155,20 @@ impl Compositor {
         self.dirty = true;
     }
 
+    /// In copy mode only the damaged rectangles reach the screen. Some
+    /// drivers leave stale pixels (old borders, strips of the old
+    /// window) behind such partial updates while a window changes size,
+    /// so copy the whole frame then, including the settle repaints after
+    /// the resize ends.
+    fn repaint_all_if_copying(&mut self) {
+        if self.copy_mode {
+            self.damage_everything();
+        }
+    }
+
     /// Schedule the follow-up repaints for a window whose size just changed.
     pub(super) fn begin_settle(&mut self, window: Window) {
+        self.repaint_all_if_copying();
         let now = Instant::now();
         let first = now + RESIZE_SETTLE_STEPS[0];
         match self.settling.get_mut(&window) {
@@ -238,6 +250,7 @@ impl Compositor {
                 }
             }
             self.damage_window(window);
+            self.repaint_all_if_copying();
             self.dirty = true;
             // Schedule the next repair, or — after the last timed step —
             // one final full-window pass once the Expose-driven repaint
