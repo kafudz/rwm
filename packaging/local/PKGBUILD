@@ -4,7 +4,7 @@
 # It lives here because makepkg's $srcdir is ./src, which at the repository
 # root would be the Rust source directory.
 pkgname=rwm-local
-pkgver=0.2.26
+pkgver=0.2.27
 pkgrel=2
 pkgdesc="Dynamic window manager for X11 with a built-in status bar and screen locker"
 arch=('x86_64' 'aarch64')
