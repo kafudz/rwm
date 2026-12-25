@@ -1,5 +1,6 @@
 #![allow(clippy::cast_possible_truncation)]
 use super::*;
+use crate::compositor::events::resolve_owner;
 use crate::compositor::frame::descendant_event_mask;
 
 #[test]
@@ -63,6 +64,46 @@ fn area_union_clamp_and_intersection() {
     );
     assert_eq!(Area::new(200, 0, 10, 10).clamp(100, 100), None);
     assert_eq!(Area::new(-50, 0, 10, 10).clamp(100, 100), None);
+}
+
+#[test]
+fn area_contains_covers_contained_and_equal_areas_only() {
+    let outer = Area::new(10, 10, 100, 80);
+    assert!(outer.contains(Area::new(10, 10, 100, 80)));
+    assert!(outer.contains(Area::new(20, 20, 10, 10)));
+    assert!(outer.contains(Area::new(100, 80, 10, 10)));
+    assert!(!outer.contains(Area::new(9, 10, 100, 80)));
+    assert!(!outer.contains(Area::new(10, 10, 101, 80)));
+    assert!(!Area::new(20, 20, 10, 10).contains(outer));
+}
+
+#[test]
+fn resolve_owner_prefers_self_then_map_then_parent_hint() {
+    let top: Window = 0x100;
+    let other_top: Window = 0x200;
+    let child: Window = 0x300;
+    let grandchild: Window = 0x400;
+    let unknown: Window = 0x500;
+    let tops: HashSet<Window> = [top, other_top].into_iter().collect();
+    let mut map: HashMap<Window, Window> = HashMap::new();
+    map.insert(child, top);
+    map.insert(grandchild, top);
+    let is_top = |w: Window| tops.contains(&w);
+
+    // A tracked top-level owns itself.
+    assert_eq!(resolve_owner(top, 0, is_top, &map), Some(top));
+    // A known descendant resolves through the map.
+    assert_eq!(resolve_owner(child, 0, is_top, &map), Some(top));
+    // An undiscovered descendant resolves through its parent hint.
+    assert_eq!(resolve_owner(unknown, grandchild, is_top, &map), Some(top));
+    assert_eq!(
+        resolve_owner(unknown, other_top, is_top, &map),
+        Some(other_top)
+    );
+    // Root is not a tracked top-level: a new root child stays unknown so
+    // the caller syncs the tree and repaints fully (discovery path).
+    assert_eq!(resolve_owner(unknown, 0x3a0, is_top, &map), None);
+    assert_eq!(resolve_owner(unknown, 0, is_top, &map), None);
 }
 
 #[test]

@@ -2,7 +2,47 @@
 
 use super::*;
 
+/// Resolve the tracked top-level window that owns `window`.
+///
+/// `window` itself wins when it is a tracked top-level; otherwise the
+/// descendant-to-top mapping is consulted, then the event's parent hint
+/// (`event` on Map/ConfigureNotify, `parent` on Create/ReparentNotify),
+/// which covers children created or reparented before the next tree scan
+/// has recorded them. `None` means the owner is genuinely unknown and the
+/// caller must fall back to a tree sync plus a full repaint.
+pub(crate) fn resolve_owner(
+    window: Window,
+    parent_hint: Window,
+    is_top: impl Fn(Window) -> bool,
+    top_level: &HashMap<Window, Window>,
+) -> Option<Window> {
+    if is_top(window) {
+        return Some(window);
+    }
+    if let Some(&top) = top_level.get(&window) {
+        return Some(top);
+    }
+    if parent_hint != x11rb::NONE {
+        if is_top(parent_hint) {
+            return Some(parent_hint);
+        }
+        if let Some(&top) = top_level.get(&parent_hint) {
+            return Some(top);
+        }
+    }
+    None
+}
+
 impl Compositor {
+    /// [`resolve_owner`] against this compositor's tracked tops and map.
+    fn owner_of(&self, window: Window, parent_hint: Window) -> Option<Window> {
+        resolve_owner(
+            window,
+            parent_hint,
+            |w| self.windows.contains_key(&w),
+            &self.top_level,
+        )
+    }
     /// Feed one X event to the compositor. Call this exactly once per event:
     /// the grab loops observe events themselves and must hand them to the
     /// policy-only dispatcher afterwards, not back through `dispatch`.
@@ -126,20 +166,18 @@ impl Compositor {
                 }
                 self.geometry_check_needed = true;
                 let tracked = self.windows.contains_key(&e.window);
-                let child_top = self.top_level.get(&e.window).copied();
-                if tracked {
-                    self.damage_window(e.window);
-                } else if let Some(top) = child_top {
-                    // Child geometry is part of the top-level Composite
-                    // pixmap. Damage the owning surface and let the client's
-                    // real ConfigureNotify/Expose handling repaint it; do not
-                    // clear the child or synthesize additional exposure.
-                    self.damage_window(top);
-                } else {
-                    // The child may have been created/reparented before the
-                    // next tree scan has discovered it.
-                    self.sync_needed = true;
-                    self.damage_everything();
+                // Child geometry is part of the owning top-level Composite
+                // pixmap: damage that surface (scoped, never the whole
+                // screen) and let the client's real ConfigureNotify/Expose
+                // handling repaint it. The parent hint covers children the
+                // next tree scan has not recorded yet.
+                let owner = self.owner_of(e.window, e.event);
+                match owner {
+                    Some(top) => self.damage_window(top),
+                    None => {
+                        self.sync_needed = true;
+                        self.damage_everything();
+                    }
                 }
                 let mut settle = false;
                 if let Some(entry) = self.windows.get_mut(&e.window) {
@@ -160,21 +198,19 @@ impl Compositor {
                 }
                 if tracked {
                     self.restack_child(e.window, e.above_sibling);
+                    // Damage again with the updated geometry so the union
+                    // covers both the old and the new extent (the first
+                    // damage above used the pre-update cached area).
                     self.damage_window(e.window);
-                } else if let Some(top) = self.top_level.get(&e.window).copied() {
-                    self.damage_window(top);
-                } else {
-                    self.sync_needed = true;
-                    self.damage_everything();
                 }
                 self.dirty = true;
             }
             Event::MapNotify(e) => {
                 if e.window != self.overlay {
-                    if let Some(top) = self.top_level.get(&e.window).copied() {
-                        // A mapped descendant is part of its owning top-level
-                        // surface. Repaint that surface without trying to
-                        // create a separate root-level scene entry.
+                    // A mapped descendant is part of its owning top-level
+                    // surface: repaint just that surface. A mapped tracked
+                    // top-level likewise only needs its own repaint.
+                    if let Some(top) = self.owner_of(e.window, e.event) {
                         self.damage_window(top);
                     } else {
                         // Root children are stored in `windows`, and an
@@ -218,14 +254,56 @@ impl Compositor {
                     self.dirty = true;
                 }
             }
-            Event::CreateNotify(_) | Event::ReparentNotify(_) => {
+            Event::CreateNotify(e) => {
+                // A new descendant (tab, side pane, ...) belongs to an
+                // existing top-level surface: damage only that surface and
+                // let the tree scan register its watch. Only a genuinely
+                // new/unknown parent falls back to a full repaint.
                 self.sync_needed = true;
-                self.damage_everything();
+                match self.owner_of(e.window, e.parent) {
+                    Some(top) => self.damage_window(top),
+                    None => self.damage_everything(),
+                }
+            }
+            Event::ReparentNotify(e) => {
+                // The window leaves its old parent and joins a new one;
+                // both owning top-level surfaces can change pixels.
+                self.sync_needed = true;
+                let old_top = self.top_level.get(&e.window).copied();
+                let new_top = self.owner_of(e.window, e.parent);
+                match (old_top, new_top) {
+                    (Some(old), Some(new)) if old == new => self.damage_window(old),
+                    (Some(old), Some(new)) => {
+                        self.damage_window(old);
+                        self.damage_window(new);
+                    }
+                    (Some(old), None) | (None, Some(old)) => self.damage_window(old),
+                    (None, None) => self.damage_everything(),
+                }
             }
             Event::Expose(e) => {
                 if e.window == self.overlay {
                     self.damage_everything();
+                } else if let Some(entry) = self.windows.get(&e.window) {
+                    // A tracked top-level was exposed (uncovered, mapped,
+                    // client repaint pending): damage exactly the exposed
+                    // rectangle, translated to root coordinates.
+                    let area = Area::new(
+                        i32::from(entry.x) + i32::from(entry.bw) + i32::from(e.x),
+                        i32::from(entry.y) + i32::from(entry.bw) + i32::from(e.y),
+                        u32::from(e.width),
+                        u32::from(e.height),
+                    );
+                    self.add_damage(area);
+                } else if let Some(top) = self.owner_of(e.window, e.window) {
+                    // Descendant exposure is part of the owning surface;
+                    // descendant-relative coordinates are not tracked, so
+                    // damage the whole owning top-level (still scoped).
+                    self.damage_window(top);
                 }
+                // Exposes for untracked windows are ignored: they cannot
+                // change any tracked surface, and forcing a full repaint
+                // for them caused needless full-screen copies.
             }
             Event::PropertyNotify(e) => {
                 if e.window == self.root && self.root_pixmap_atoms.contains(&e.atom) {

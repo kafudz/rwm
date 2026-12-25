@@ -198,6 +198,11 @@ impl Area {
         self.x1 < other.x2 && other.x1 < self.x2 && self.y1 < other.y2 && other.y1 < self.y2
     }
 
+    /// True when `other` lies wholly inside this area (edges may touch).
+    fn contains(self, other: Self) -> bool {
+        other.x1 >= self.x1 && other.y1 >= self.y1 && other.x2 <= self.x2 && other.y2 <= self.y2
+    }
+
     /// Clip to the screen. `None` when nothing visible remains.
     fn clamp(self, width: u16, height: u16) -> Option<Self> {
         let area = Self {

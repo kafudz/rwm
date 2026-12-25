@@ -118,15 +118,17 @@ impl Compositor {
 
         self.paint_background(conn, buffer_picture, &rects)?;
 
-        let (missing_surface, geometry_repaired) =
+        let (missing_surface, repair_area) =
             self.paint_windows(conn, &children, region, buffer_picture)?;
 
         // A freshly named pixmap can expose the server's new size before the
         // corresponding ConfigureNotify has been consumed. Never present a
-        // frame clipped with the old geometry: rebuild the damage region and
-        // compose again using the reconciled dimensions.
-        if geometry_repaired {
-            self.damage_everything();
+        // frame clipped with the old geometry: damage just the reconciled
+        // windows' old∪new extents and compose again with the fresh
+        // dimensions (abandoning the frame keeps the previous screen
+        // intact, so this also avoids a flash during rapid resizes).
+        if let Some(area) = repair_area {
+            self.add_damage(area);
             self.dirty = true;
             return Ok(());
         }
@@ -363,19 +365,20 @@ impl Compositor {
     /// pixmap still holds stale texels (retained across a resize under
     /// Forget gravity, before the client repaints) must not leave those
     /// texels in place just because damage covered only part of it.
-    /// Returns `(missing_surface, geometry_repaired)`: a window whose
-    /// surface could not be named, and a window whose pixmap size disagreed
-    /// with the cached geometry (the frame must be abandoned and retried
-    /// with the reconciled dimensions).
+    /// Returns `(missing_surface, repair_area)`: a window whose surface
+    /// could not be named, and the union of old∪new extents of windows
+    /// whose pixmap size disagreed with the cached geometry (the frame
+    /// must be abandoned and retried with the reconciled dimensions,
+    /// damaging only those extents).
     fn paint_windows(
         &mut self,
         conn: &RustConnection,
         children: &[Window],
         region: Area,
         buffer_picture: Picture,
-    ) -> Result<(bool, bool)> {
+    ) -> Result<(bool, Option<Area>)> {
         let mut missing_surface = false;
-        let mut geometry_repaired = false;
+        let mut repair_area: Option<Area> = None;
         for &window in children {
             if window == self.overlay || window == self.selection_window {
                 continue;
@@ -397,10 +400,21 @@ impl Compositor {
                 // so reconcile our cached geometry with the exact dimensions
                 // returned for the named pixmap and retry with fresh damage.
                 if old_geometry != (entry.x, entry.y, entry.w, entry.h, entry.bw) {
-                    geometry_repaired = true;
                     // Do not draw with a clip region calculated from the stale
-                    // dimensions. The next pass will rebuild a full-screen
-                    // damage region and use the reconciled window extent.
+                    // dimensions. The next pass rebuilds damage from the
+                    // reconciled extent (old∪new, so no border strip of the
+                    // old size survives) and composes again.
+                    let old_area = Area::new(
+                        i32::from(old_geometry.0),
+                        i32::from(old_geometry.1),
+                        u32::from(old_geometry.2) + u32::from(old_geometry.4) * 2,
+                        u32::from(old_geometry.3) + u32::from(old_geometry.4) * 2,
+                    );
+                    let union = old_area.union(entry.outer_area());
+                    repair_area = Some(match repair_area {
+                        Some(area) => area.union(union),
+                        None => union,
+                    });
                     continue;
                 }
             }
@@ -432,7 +446,7 @@ impl Compositor {
                 height,
             )?;
         }
-        Ok((missing_surface, geometry_repaired))
+        Ok((missing_surface, repair_area))
     }
 
     /// Order this frame's Render operations before Present consumes the

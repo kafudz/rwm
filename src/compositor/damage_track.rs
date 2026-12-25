@@ -6,11 +6,21 @@ use super::*;
 impl Compositor {
     /// Record that `area` (root coordinates) changed.
     pub(super) fn add_damage(&mut self, area: Area) {
+        if area.x2 <= area.x1 || area.y2 <= area.y1 {
+            // Zero-area damage (empty exposes/damage rects under rapid
+            // updates) cannot change any pixel; do not force a frame.
+            return;
+        }
         self.damage_area = Some(match self.damage_area {
             Some(current) => current.union(area),
             None => area,
         });
-        if !self.damage_overflow {
+        if !self.damage_overflow && !self.damage_rects.iter().any(|rect| rect.contains(area)) {
+            // Rapid updates often re-damage the same rect (e.g. a whole
+            // window per DamageNotify); a rect already covered by a queued
+            // rect adds nothing, and skipping it keeps the list short so
+            // small windows stay small instead of overflowing to the
+            // bounding box.
             self.damage_rects.push(area);
             if self.damage_rects.len() > MAX_DAMAGE_RECTS {
                 // Too fragmented to be worth a large rectangle list; the
@@ -161,19 +171,13 @@ impl Compositor {
         self.dirty = true;
     }
 
-    /// During copy mode a resize gets a full update to cover both old and new
-    /// content while the persistent output buffer is being re-established.
-    fn repaint_all_if_copying(&mut self) {
-        if self.copy_mode {
-            self.damage_everything();
-        }
-    }
-
     /// Schedule a small number of follow-up surface refreshes after a resize.
-    /// This only re-names the Composite pixmap; it does not change client
-    /// bit-gravity, clear the client window, or inject synthetic Expose events.
+    /// This only re-names the Composite pixmap; it does not clear the client
+    /// window (which would flash its background colour until the client
+    /// repaints) or force full-screen copies — the resize already damaged
+    /// the old∪new extent, and each settle step re-damages just this window
+    /// so a late client repaint replaces any stale texels.
     pub(super) fn begin_settle(&mut self, window: Window) {
-        self.repaint_all_if_copying();
         let now = Instant::now();
         let first = now + RESIZE_SETTLE_STEPS[0];
         match self.settling.get_mut(&window) {
@@ -224,23 +228,21 @@ impl Compositor {
             if let Some(entry) = self.windows.get_mut(&window) {
                 release_surface(conn, entry);
             }
-            // Ask the client to repaint the window's current outer area.
-            // A synthetic SendEvent Expose is ignored by some toolkits;
-            // a ClearArea with exposures=true makes the server generate a
-            // real Expose for the cleared rectangle, so clients with
-            // child windows (tabs, side panes) repaint them too.
-            if step == 1 {
-                if let Some(entry) = self.windows.get(&window) {
-                    let area = entry.outer_area();
-                    let width = u16::try_from(area.x2 - area.x1).unwrap_or(0);
-                    let height = u16::try_from(area.y2 - area.y1).unwrap_or(0);
-                    let _ = x11rb::protocol::xproto::clear_area(
-                        conn, true, window, 0, 0, width, height,
-                    );
-                }
+            // Re-arm Forget bit gravity: a toolkit may have reset it since
+            // manage/prepare, and retained texels (a shifted old border
+            // strip) are exactly what later resizes in this drag would
+            // carry into the new backing pixmap. The client repaints its
+            // new size from the normal ConfigureNotify/Expose path; no
+            // ClearArea is issued, so nothing flashes the window's
+            // background colour while that repaint is in flight.
+            if let Err(error) = forget_contents_on_resize(conn, window) {
+                tracing::debug!(
+                    window = window,
+                    error = %error,
+                    "could not restore Forget bit gravity during resize settle"
+                );
             }
             self.damage_window(window);
-            self.repaint_all_if_copying();
             self.dirty = true;
 
             let next = match RESIZE_SETTLE_STEPS.get(step + 1) {
