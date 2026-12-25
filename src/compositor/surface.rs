@@ -212,18 +212,20 @@ pub fn prepare_existing_window_for_compositor(conn: &RustConnection, window: Win
         return Ok(());
     }
 
-    let expose = ExposeEvent {
-        response_type: EXPOSE_EVENT,
-        sequence: 0,
+    // Request a server-generated Expose for the window's current area.
+    // A synthetic SendEvent Expose is ignored by some toolkits; a
+    // ClearArea with exposures=true makes the server generate a real
+    // Expose, so clients with child windows (tabs, side panes) repaint
+    // them too.
+    let _ = x11rb::protocol::xproto::clear_area(
+        conn,
+        true,
         window,
-        x: 0,
-        y: 0,
-        width: geometry.width,
-        height: geometry.height,
-        count: 0,
-    };
-    conn.send_event(false, window, EventMask::EXPOSURE, expose)?
-        .check()?;
+        0,
+        0,
+        geometry.width,
+        geometry.height,
+    );
     Ok(())
 }
 

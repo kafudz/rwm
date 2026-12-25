@@ -57,11 +57,10 @@ use x11rb::protocol::render::{
 use x11rb::protocol::shape::{self, ConnectionExt as ShapeConnectionExt, SK, SO};
 use x11rb::protocol::sync::{self, ConnectionExt as SyncConnectionExt, Fence};
 use x11rb::protocol::xfixes::{ConnectionExt as XfixesConnectionExt, Region};
-use x11rb::protocol::xproto::EXPOSE_EVENT;
 use x11rb::protocol::xproto::{
     Atom, AtomEnum, ChangeWindowAttributesAux, ClipOrdering, ConnectionExt as XprotoConnectionExt,
-    CreateWindowAux, EventMask, ExposeEvent, Gravity, ImageFormat, MapState, Pixmap, Rectangle,
-    Visualid, Window, WindowClass,
+    CreateWindowAux, EventMask, Gravity, ImageFormat, MapState, Pixmap, Rectangle, Visualid,
+    Window, WindowClass,
 };
 use x11rb::protocol::Event;
 use x11rb::rust_connection::RustConnection;

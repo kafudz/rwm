@@ -224,6 +224,21 @@ impl Compositor {
             if let Some(entry) = self.windows.get_mut(&window) {
                 release_surface(conn, entry);
             }
+            // Ask the client to repaint the window's current outer area.
+            // A synthetic SendEvent Expose is ignored by some toolkits;
+            // a ClearArea with exposures=true makes the server generate a
+            // real Expose for the cleared rectangle, so clients with
+            // child windows (tabs, side panes) repaint them too.
+            if step == 1 {
+                if let Some(entry) = self.windows.get(&window) {
+                    let area = entry.outer_area();
+                    let width = u16::try_from(area.x2 - area.x1).unwrap_or(0);
+                    let height = u16::try_from(area.y2 - area.y1).unwrap_or(0);
+                    let _ = x11rb::protocol::xproto::clear_area(
+                        conn, true, window, 0, 0, width, height,
+                    );
+                }
+            }
             self.damage_window(window);
             self.repaint_all_if_copying();
             self.dirty = true;
