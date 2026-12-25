@@ -1,5 +1,6 @@
 #![allow(clippy::cast_possible_truncation)]
 use super::*;
+use crate::compositor::frame::descendant_event_mask;
 
 #[test]
 fn health_declares_failure_after_repeated_stalls_only() {
@@ -65,12 +66,10 @@ fn area_union_clamp_and_intersection() {
 }
 
 #[test]
-fn area_rectangle_and_coverage() {
+fn area_rectangle_conversion() {
     let area = Area::new(4, 6, 100, 50);
     let rect = area.rectangle();
     assert_eq!((rect.x, rect.y, rect.width, rect.height), (4, 6, 100, 50));
-    assert!(Area::new(0, 0, 1920, 1080).covers(1920, 1080));
-    assert!(!area.covers(1920, 1080));
 }
 
 #[test]
@@ -150,4 +149,16 @@ fn present_copy_option_matches_the_protocol_bit() {
     // PresentOptionCopy is 2; Async is 1. Requesting the wrong bit would
     // silently ask for an asynchronous (tearing) presentation.
     assert_eq!(PRESENT_OPTION_COPY, 2);
+}
+
+#[test]
+fn descendant_watch_subscribes_to_self_and_child_structure_events() {
+    let original = EventMask::PROPERTY_CHANGE | EventMask::FOCUS_CHANGE;
+    let subscribed = descendant_event_mask(original);
+    assert_eq!(
+        subscribed,
+        original | EventMask::STRUCTURE_NOTIFY | EventMask::SUBSTRUCTURE_NOTIFY
+    );
+    assert!(subscribed.contains(EventMask::PROPERTY_CHANGE));
+    assert!(subscribed.contains(EventMask::FOCUS_CHANGE));
 }

@@ -115,6 +115,7 @@ impl Compositor {
                     return;
                 }
                 if e.window == self.root {
+                    self.geometry_check_needed = true;
                     self.pending_size = Some((e.width, e.height));
                     self.damage_everything();
                     self.choose_present_mode(conn);
@@ -123,9 +124,22 @@ impl Compositor {
                 if e.window == self.overlay {
                     return;
                 }
+                self.geometry_check_needed = true;
                 let tracked = self.windows.contains_key(&e.window);
+                let child_top = self.top_level.get(&e.window).copied();
                 if tracked {
                     self.damage_window(e.window);
+                } else if let Some(top) = child_top {
+                    // Child geometry is part of the top-level Composite
+                    // pixmap. Damage the owning surface and let the client's
+                    // real ConfigureNotify/Expose handling repaint it; do not
+                    // clear the child or synthesize additional exposure.
+                    self.damage_window(top);
+                } else {
+                    // The child may have been created/reparented before the
+                    // next tree scan has discovered it.
+                    self.sync_needed = true;
+                    self.damage_everything();
                 }
                 let mut settle = false;
                 if let Some(entry) = self.windows.get_mut(&e.window) {
@@ -147,18 +161,43 @@ impl Compositor {
                 if tracked {
                     self.restack_child(e.window, e.above_sibling);
                     self.damage_window(e.window);
+                } else if let Some(top) = self.top_level.get(&e.window).copied() {
+                    self.damage_window(top);
+                } else {
+                    self.sync_needed = true;
+                    self.damage_everything();
                 }
                 self.dirty = true;
             }
             Event::MapNotify(e) => {
                 if e.window != self.overlay {
-                    self.sync_needed = true;
-                    self.damage_everything();
+                    if let Some(top) = self.top_level.get(&e.window).copied() {
+                        // A mapped descendant is part of its owning top-level
+                        // surface. Repaint that surface without trying to
+                        // create a separate root-level scene entry.
+                        self.damage_window(top);
+                    } else {
+                        // Root children are stored in `windows`, and an
+                        // UnmapNotify retires their named pixmap. A later map
+                        // must rebuild the root-child scene entry before the
+                        // next frame, not merely repaint a buffer containing
+                        // the now-missing entry.
+                        self.sync_needed = true;
+                        self.geometry_check_needed = true;
+                        self.damage_everything();
+                    }
                 }
             }
             Event::UnmapNotify(e) => {
                 if e.window != self.overlay {
-                    self.damage_window(e.window);
+                    // When a child widget is unmapped, repaint its owning
+                    // top-level surface even though that surface's geometry
+                    // did not change.
+                    if let Some(top) = self.top_level.get(&e.window).copied() {
+                        self.damage_window(top);
+                    } else {
+                        self.damage_window(e.window);
+                    }
                     self.remove_window(conn, e.window);
                     self.children.retain(|&window| window != e.window);
                     self.dirty = true;
@@ -166,7 +205,13 @@ impl Compositor {
             }
             Event::DestroyNotify(e) => {
                 if e.window != self.overlay {
-                    self.damage_window(e.window);
+                    // Capture the ancestor before removing the child's watch;
+                    // its old area is part of the parent surface's damage.
+                    if let Some(top) = self.top_level.get(&e.window).copied() {
+                        self.damage_window(top);
+                    } else {
+                        self.damage_window(e.window);
+                    }
                     self.remove_window(conn, e.window);
                     self.remove_watched(conn, e.window);
                     self.children.retain(|&window| window != e.window);

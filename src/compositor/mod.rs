@@ -11,10 +11,10 @@
 //! 1. Redirect every child of the root window with `Composite` manual update,
 //!    so the X server stores each top-level window in an off-screen pixmap
 //!    instead of painting it directly.
-//! 2. Track changes with `Damage` and keep the stacking order from the root
-//!    window's child list. Damage is watched for every window in the tree,
-//!    because a top-level's storage also contains its descendants (the bar's
-//!    embedded tray icons, for example).
+//! 2. Track drawable changes with `Damage`, subscribe to structure changes on
+//!    every descendant (including InputOnly containers), and keep stacking
+//!    order from the root window's child list. Descendant damage is routed to
+//!    the owning top-level Composite surface.
 //! 3. Before sampling client pixmaps, use an X Sync screen fence to wait for
 //!    rendering requests already dispatched by all clients on this X screen.
 //! 4. Paint the root background and every visible window into one of two
@@ -86,11 +86,6 @@ fn flip_probe_due(copy_mode: bool, auto_policy: bool, force_copy: bool, copy_fra
         && copy_frames % COPY_FLIP_PROBE_INTERVAL == 0
 }
 
-/// Precise damage rectangles are kept up to this count. Beyond it the frame
-/// falls back to the bounding box, which is still correct but copies more
-/// pixels than strictly necessary.
-const MAX_DAMAGE_RECTS: usize = 32;
-
 /// A submitted frame that never completes must not wedge the pipeline. Two
 /// seconds is far beyond any plausible vertical blank interval.
 const PENDING_FRAME_TIMEOUT: Duration = Duration::from_secs(2);
@@ -121,6 +116,8 @@ const MAX_STALLED_FRAMES: u8 = 3;
 /// Frames in a row that gave up on an unnameable window surface before the
 /// compositor assumes its Composite state is stale and asks for a rebuild.
 const MAX_HOLE_FRAMES: u8 = 4;
+/// Bound the damage rectangle list; a bounding box is cheaper once fragmented.
+const MAX_DAMAGE_RECTS: usize = 32;
 /// Output buffers rebuilt inside one `BUFFER_REBUILD_WINDOW` that count as a
 /// runaway allocation loop.
 const MAX_BUFFER_REBUILDS: u8 = 6;
@@ -168,7 +165,7 @@ impl Health {
 }
 
 /// Axis-aligned rectangle in root coordinates, stored as two corners so that
-/// unions and clipping are plain min/max arithmetic.
+/// unions are plain min/max arithmetic.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Area {
     x1: i32,
@@ -241,12 +238,12 @@ enum FrameDamage {
 /// How the compositor hands frames to Present.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PresentPolicy {
-    /// Page flip while the driver allows it; switch to damage-limited copies
+    /// Page flip while the driver allows it; switch to full-frame copies
     /// when a flip is impossible or was downgraded.
     Auto,
     /// Always request page flips.
     Flip,
-    /// Always use damage-limited copies.
+    /// Always use full-frame copies.
     DamageCopy,
 }
 
@@ -372,6 +369,9 @@ pub struct Compositor {
     dirty: bool,
     /// The window tree changed and has to be re-scanned before rendering.
     sync_needed: bool,
+    /// A Configure/structure change requires one server-authoritative geometry
+    /// reconciliation before the next frame is composed.
+    geometry_check_needed: bool,
     serial: u32,
     msc_ready: bool,
     /// At most one frame is queued at a time to avoid stale frames building up.
@@ -389,7 +389,7 @@ pub struct Compositor {
     /// Diagnostic override: ask Present for a copy instead of a flip.
     force_copy: bool,
     policy: PresentPolicy,
-    /// Frames are rendered and copied only where something changed.
+    /// Copy mode retains one output image and applies tracked damage regions.
     copy_mode: bool,
     /// Back buffer that holds the persistent image in copy mode.
     copy_buffer: Option<usize>,
@@ -401,19 +401,17 @@ pub struct Compositor {
     /// Windows that were just resized: next repaint time and the index of the
     /// settle step that is due next.
     settling: HashMap<Window, (Instant, usize)>,
-    /// XFixes is available, so partial update regions can be sent to Present.
+    /// XFixes is available, so exact accumulated Damage parts can be fetched.
     xfixes: bool,
     /// Sync >= 3.1 is available, so rendering can be fenced instead of stalled
     /// with a readback.
     fences: bool,
-    /// Bounding box of everything that changed since the last frame.
-    damage_area: Option<Area>,
-    /// Precise damage rectangles, so a copy touches only what really changed.
-    damage_rects: Vec<Area>,
-    /// Too many rectangles: fall back to the bounding box.
-    damage_overflow: bool,
     /// Descendant window -> its top-level ancestor.
     top_level: HashMap<Window, Window>,
+    /// The event mask before this compositor added structure notifications.
+    /// Includes InputOnly windows, which have no Damage drawable but can own
+    /// drawable descendants whose configure events must still be observed.
+    observed_masks: HashMap<Window, EventMask>,
     /// New root size reported by ConfigureNotify, applied once buffers are idle.
     pending_size: Option<(u16, u16)>,
     /// Root children in bottom-to-top stacking order.
@@ -423,6 +421,12 @@ pub struct Compositor {
     root_damage: damage::Damage,
     /// Scratch XFixes region that receives the exact damaged parts.
     damage_parts: Region,
+    /// Bounding box covering all pending screen-space damage.
+    damage_area: Option<Area>,
+    /// Individual pending damage rectangles used for precise copy updates.
+    damage_rects: Vec<Area>,
+    /// The rectangle list exceeded its limit; use the bounding box instead.
+    damage_overflow: bool,
     root_format: Pictformat,
     windows: HashMap<Window, WindowEntry>,
     watched: HashMap<Window, damage::Damage>,
@@ -519,6 +523,7 @@ impl Compositor {
             active: false,
             dirty: true,
             sync_needed: true,
+            geometry_check_needed: true,
             serial: 0,
             msc_ready: false,
             pending_serial: None,
@@ -536,10 +541,8 @@ impl Compositor {
             settling: HashMap::new(),
             xfixes: false,
             fences: false,
-            damage_area: None,
-            damage_rects: Vec::new(),
-            damage_overflow: false,
             top_level: HashMap::new(),
+            observed_masks: HashMap::new(),
             pending_size: None,
             children: Vec::new(),
             buffers: [
@@ -565,6 +568,9 @@ impl Compositor {
             windows: HashMap::new(),
             watched: HashMap::new(),
             damage_index: HashMap::new(),
+            damage_area: None,
+            damage_rects: Vec::new(),
+            damage_overflow: false,
             visual_formats,
             format_depths,
             fallback_format,
@@ -638,8 +644,9 @@ impl Compositor {
             return Err(anyhow!("another compositor took the screen selection"));
         }
 
-        // Partial update regions need XFixes. It is optional: without it the
-        // copy path still works, only with full-screen updates.
+        // XFixes lets us fetch the exact rectangles accumulated by Damage.
+        // It is optional: without it, each Damage event falls back to its
+        // bounding rectangle. Present copy updates are full-screen regardless.
         self.xfixes = matches!(
             conn.extension_information(x11rb::protocol::xfixes::X11_EXTENSION_NAME),
             Ok(Some(_))
@@ -847,7 +854,7 @@ impl Compositor {
         self.active
     }
 
-    /// Pick flip or damage-limited copy from the policy and the CRTC layout.
+    /// Pick flip or full-frame copy from the policy and the CRTC layout.
     fn choose_present_mode(&mut self, conn: &RustConnection) {
         match self.policy {
             PresentPolicy::Flip => {}
@@ -870,10 +877,10 @@ impl Compositor {
         self.copy_buffer = None;
         self.copy_frames = 0;
         self.probe_serial = None;
-        // The copy buffer must hold a complete image before partial updates
+        // The copy buffer must hold a complete image before it is presented
         // make sense, so the first copy-mode frame repaints everything.
         self.damage_everything();
-        tracing::info!("Present damage-limited copy mode enabled: {reason}");
+        tracing::info!("Present full-frame copy mode enabled: {reason}");
     }
 
     /// Leave damage-copy mode after a probe frame completed as a flip.
@@ -886,7 +893,7 @@ impl Compositor {
         self.copy_frames = 0;
         self.probe_serial = None;
         self.damage_everything();
-        tracing::info!("Present page flip recovered; leaving damage-limited copy mode");
+        tracing::info!("Present page flip recovered; leaving full-frame copy mode");
     }
 
     /// Stop redirecting and release every X resource. Idempotent.
@@ -901,8 +908,8 @@ impl Compositor {
         for window in windows {
             self.remove_window(conn, window);
         }
-        let watched: Vec<Window> = self.watched.keys().copied().collect();
-        for window in watched {
+        let observed: Vec<Window> = self.observed_masks.keys().copied().collect();
+        for window in observed {
             self.remove_watched(conn, window);
         }
 

@@ -105,12 +105,15 @@ impl Wm {
     pub(crate) fn reveal_hidden_windows(&mut self) {
         for (_, client) in self.clients.iter_mut() {
             if client.offscreen {
+                let (window, x, y) = (client.window, client.geom.x, client.geom.y);
                 self.conn
-                    .configure_window(
-                        client.window,
-                        &ConfigureWindowAux::new().x(client.geom.x).y(client.geom.y),
-                    )
+                    .configure_window(window, &ConfigureWindowAux::new().x(x).y(y))
                     .ok();
+                // Keep the compositor in sync when recovering windows parked
+                // off-screen by a previous WM instance.
+                if let Some(compositor) = self.compositor.as_mut() {
+                    compositor.move_window(window, x, y);
+                }
                 client.offscreen = false;
             }
         }

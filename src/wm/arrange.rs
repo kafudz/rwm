@@ -242,6 +242,13 @@ impl Wm {
                     self.conn
                         .configure_window(window, &ConfigureWindowAux::new().x(geom.x).y(geom.y))
                         .ok();
+                    // The window is physically moved back from its parked
+                    // off-screen position. Keep the compositor's cached
+                    // geometry in lockstep so the next frame stops painting
+                    // its old position (the classic window-trail artifact).
+                    if let Some(compositor) = self.compositor.as_mut() {
+                        compositor.move_window(window, geom.x, geom.y);
+                    }
                     self.clients[key].offscreen = false;
                 }
                 if was_offscreen || !was_mapped {
@@ -258,6 +265,14 @@ impl Wm {
                     self.conn
                         .configure_window(window, &ConfigureWindowAux::new().x(hide_x).y(geom.y))
                         .ok();
+                    // Parked clients must also be removed from their former
+                    // on-screen location in the compositor's scene graph.
+                    // Updating only the X window leaves the cached entry at
+                    // its old coordinates, so every later composite redraws a
+                    // stale copy over the desktop.
+                    if let Some(compositor) = self.compositor.as_mut() {
+                        compositor.move_window(window, hide_x, geom.y);
+                    }
                     self.clients[key].offscreen = true;
                 }
             }

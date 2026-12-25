@@ -135,17 +135,26 @@ pub fn dispatch_policy(wm: &mut Wm, event: Event) {
                             // chance to change its own bit-gravity since manage.
                             wm.prepare_client_resize(e.window);
                         }
+                        let window = wm.clients[key].window;
+                        let border = wm.clients[key].border_width;
                         wm.conn
                             .configure_window(
-                                wm.clients[key].window,
+                                window,
                                 &ConfigureWindowAux::new()
                                     .x(rect.x)
                                     .y(rect.y)
                                     .width(rect.w)
                                     .height(rect.h)
-                                    .border_width(u32::from(wm.clients[key].border_width)),
+                                    .border_width(u32::from(border)),
                             )
                             .ok();
+                        // A floating client may change its own geometry (for
+                        // example after a toolkit layout change). Do not wait
+                        // for a later ConfigureNotify: synchronize the cached
+                        // scene position/size now, otherwise an old copy can
+                        // remain at the previous coordinates for one or more
+                        // presented frames.
+                        wm.sync_compositor_geometry(window, previous, border, rect, border);
                     }
                 } else {
                     wm.send_configure_notify(key);

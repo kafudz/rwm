@@ -2,6 +2,10 @@
 
 use super::*;
 
+pub(crate) fn descendant_event_mask(existing: EventMask) -> EventMask {
+    existing | EventMask::STRUCTURE_NOTIFY | EventMask::SUBSTRUCTURE_NOTIFY
+}
+
 /// Everything `submit_frame` needs about the frame being presented.
 struct FrameSubmit<'a> {
     buffer_idx: usize,
@@ -77,19 +81,29 @@ impl Compositor {
             self.copy_frames,
         );
 
-        let Some(buffer_idx) = self.free_buffer_index(flip_probe) else {
-            return Ok(());
-        };
-
-        let Some((region, rects)) = self.frame_damage(flip_probe) else {
-            return Ok(());
-        };
-
         let children = if self.sync_needed {
             self.sync_needed = false;
             self.sync_tree(conn)?
         } else {
             self.children.clone()
+        };
+
+        let Some(buffer_idx) = self.free_buffer_index(flip_probe) else {
+            return Ok(());
+        };
+
+        // ConfigureNotify is asynchronous and several geometry changes can
+        // already be queued while the WM is processing one event. Reconcile
+        // against the server's current geometry before calculating damage or
+        // naming a replacement Composite pixmap, just as Picom does when it
+        // adopts pending geometry before laying out a frame.
+        if self.geometry_check_needed {
+            self.refresh_top_level_geometry(conn, &children);
+            self.geometry_check_needed = false;
+        }
+
+        let Some((region, rects)) = self.frame_damage(flip_probe) else {
+            return Ok(());
         };
 
         // Client-render barrier for this frame (see `await_clients`).
@@ -210,10 +224,71 @@ impl Compositor {
                 FrameDamage::Full => Some((full, vec![full.rectangle()])),
             }
         } else {
+            // Page flips replace the entire overlay image, so each flip frame
+            // is composed from the complete desktop. Copy mode instead keeps
+            // a persistent image and updates only old/new damaged extents.
             self.damage_area = None;
             self.damage_rects.clear();
             self.damage_overflow = false;
             Some((full, vec![full.rectangle()]))
+        }
+    }
+
+    /// Refresh tracked root children from the X server. Geometry queries are
+    /// pipelined so a burst of resizes costs one round trip, not one round trip
+    /// per window. This closes the gap between queued ConfigureNotify events
+    /// and the server's final geometry before the next frame is laid out.
+    fn refresh_top_level_geometry(&mut self, conn: &RustConnection, children: &[Window]) {
+        let mut pending = Vec::new();
+        for &window in children {
+            if window == self.overlay || window == self.selection_window {
+                continue;
+            }
+            match conn.get_geometry(window) {
+                Ok(cookie) => pending.push((window, cookie)),
+                Err(error) => tracing::debug!(
+                    window = window,
+                    error = %error,
+                    "could not queue geometry refresh"
+                ),
+            }
+        }
+
+        for (window, cookie) in pending {
+            let Ok(geometry) = cookie.reply() else {
+                // A DestroyNotify may still be queued. Stop painting a stale
+                // named pixmap and let the next tree sync retire the XID.
+                if self.windows.contains_key(&window) {
+                    self.damage_window(window);
+                    self.remove_window(conn, window);
+                    self.sync_needed = true;
+                }
+                continue;
+            };
+            let Some(entry) = self.windows.get_mut(&window) else {
+                continue;
+            };
+            let old = entry.outer_area();
+            let resized = entry.w != geometry.width
+                || entry.h != geometry.height
+                || entry.bw != geometry.border_width;
+            let moved = entry.x != geometry.x || entry.y != geometry.y;
+            if !resized && !moved {
+                continue;
+            }
+            entry.x = geometry.x;
+            entry.y = geometry.y;
+            entry.w = geometry.width;
+            entry.h = geometry.height;
+            entry.bw = geometry.border_width;
+            if resized {
+                release_surface(conn, entry);
+            }
+            let new = entry.outer_area();
+            self.add_damage(old.union(new));
+            if resized {
+                self.begin_settle(window);
+            }
         }
     }
 
@@ -389,8 +464,8 @@ impl Compositor {
         Ok(())
     }
 
-    /// Submit the finished buffer with Present (page flip, or a partial
-    /// copy update in copy mode) and record the pending-frame bookkeeping.
+    /// Submit the finished buffer with Present (page flip or damage copy) and
+    /// record the pending-frame bookkeeping.
     fn submit_frame(&mut self, conn: &RustConnection, submit: FrameSubmit) -> Result<()> {
         let FrameSubmit {
             buffer_idx,
@@ -500,16 +575,20 @@ impl Compositor {
                 if window == self.overlay || window == self.selection_window {
                     continue;
                 }
+                // A client may reparent an existing child (common in toolkit
+                // tab/side-panel implementations). Refresh this association on
+                // every tree walk, not only when the XID is first discovered;
+                // otherwise future damage is routed to its former ancestor.
+                self.top_level.insert(window, top);
                 if visited.insert(window) {
                     self.ensure_watched(conn, window);
-                    self.top_level.insert(window, top);
                     stack.push((window, top));
                 }
             }
         }
 
         let gone: Vec<Window> = self
-            .watched
+            .observed_masks
             .keys()
             .filter(|window| !visited.contains(*window))
             .copied()
@@ -533,30 +612,57 @@ impl Compositor {
         Ok(root_children)
     }
 
-    /// Start reporting damage for `window` and subscribe to structure changes
-    /// of its children so newly created descendants are discovered.
+    /// Observe structure changes on every descendant, including InputOnly
+    /// containers. InputOnly windows cannot have Damage objects, but they can
+    /// own children; skipping them here used to hide nested tab/side-pane
+    /// ConfigureNotify and CreateNotify events from the compositor.
     pub(crate) fn ensure_watched(&mut self, conn: &RustConnection, window: Window) {
-        if self.watched.contains_key(&window) {
-            return;
-        }
         let Ok(cookie) = conn.get_window_attributes(window) else {
             return;
         };
         let Ok(attrs) = cookie.reply() else {
             return;
         };
-        if attrs.class == WindowClass::INPUT_ONLY {
-            return;
-        }
-        // Event masks are per client, so this only extends our own
-        // subscription and leaves the window manager's existing masks intact.
-        let mask = attrs.your_event_mask | EventMask::SUBSTRUCTURE_NOTIFY;
+
+        let first_observation = !self.observed_masks.contains_key(&window);
+        let mask = descendant_event_mask(attrs.your_event_mask);
         if mask != attrs.your_event_mask {
-            let _ = conn.change_window_attributes(
+            match conn.change_window_attributes(
                 window,
                 &ChangeWindowAttributesAux::new().event_mask(mask),
-            );
+            ) {
+                Ok(cookie) => {
+                    if let Err(error) = cookie.check() {
+                        tracing::debug!(
+                            window = window,
+                            error = %error,
+                            "could not subscribe to descendant structure events"
+                        );
+                        return;
+                    }
+                }
+                Err(error) => {
+                    tracing::debug!(
+                        window = window,
+                        error = %error,
+                        "could not queue descendant structure event subscription"
+                    );
+                    return;
+                }
+            }
         }
+        if first_observation {
+            // Keep the mask before our addition so cleanup can restore the
+            // WM's original selections without disturbing unrelated events.
+            self.observed_masks.insert(window, attrs.your_event_mask);
+        }
+
+        // InputOnly windows participate in the tree walk and event routing,
+        // but do not have a drawable that Damage can monitor.
+        if attrs.class == WindowClass::INPUT_ONLY || self.watched.contains_key(&window) {
+            return;
+        }
+
         let Ok(damage) = conn.generate_id() else {
             return;
         };
@@ -571,12 +677,29 @@ impl Compositor {
     }
 
     pub(crate) fn remove_watched(&mut self, conn: &RustConnection, window: Window) {
-        let Some(damage) = self.watched.remove(&window) else {
-            return;
-        };
-        self.damage_index.remove(&damage);
+        self.settling.remove(&window);
+        if let Some(damage) = self.watched.remove(&window) {
+            self.damage_index.remove(&damage);
+            let _ = conn.damage_destroy(damage);
+        }
         self.top_level.remove(&window);
-        let _ = conn.damage_destroy(damage);
+
+        // Restore just the two bits this compositor added. Preserve any other
+        // event selections changed by the WM since the original subscription.
+        if let Some(original) = self.observed_masks.remove(&window) {
+            let current = conn
+                .get_window_attributes(window)
+                .ok()
+                .and_then(|cookie| cookie.reply().ok());
+            if let Some(attrs) = current {
+                let structure = EventMask::STRUCTURE_NOTIFY | EventMask::SUBSTRUCTURE_NOTIFY;
+                let mask = attrs.your_event_mask.remove(structure) | (original & structure);
+                let _ = conn.change_window_attributes(
+                    window,
+                    &ChangeWindowAttributesAux::new().event_mask(mask),
+                );
+            }
+        }
     }
 
     pub(crate) fn remove_window(&mut self, conn: &RustConnection, window: Window) {

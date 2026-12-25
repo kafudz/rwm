@@ -1,5 +1,5 @@
 //! Compositor damage tracking: damage areas, window moves/resizes
-//! and the post-resize settle repaint.
+//! and the post-resize surface refresh.
 
 use super::*;
 
@@ -66,15 +66,8 @@ impl Compositor {
         }
     }
 
-    /// The WM redrew `window` (a bar): repaint just that window.
-    pub fn mark_window_dirty(&mut self, window: Window) {
-        if self.active {
-            self.damage_window(window);
-        }
-    }
-
-    /// Build an XFixes region for a Present update, or `NONE` for the whole
-    /// pixmap.
+    /// Build an XFixes region for a Present copy update, or `NONE` for the
+    /// whole pixmap. The region is created only for partial damage.
     pub(super) fn make_update_region(
         &self,
         conn: &RustConnection,
@@ -112,6 +105,17 @@ impl Compositor {
         }
     }
 
+    /// Mark one managed window as changed. Descendant windows are mapped to
+    /// their top-level Composite owner; unknown windows fall back to a full
+    /// repaint because their cached bounds are not reliable yet.
+    pub fn mark_window_dirty(&mut self, window: Window) {
+        if !self.active {
+            return;
+        }
+        let owner = self.top_level.get(&window).copied().unwrap_or(window);
+        self.damage_window(owner);
+    }
+
     /// Update the cached position of a window that the WM just moved.
     pub fn move_window(&mut self, window: Window, x: i32, y: i32) {
         if !self.active {
@@ -124,6 +128,7 @@ impl Compositor {
             let new = entry.outer_area();
             self.add_damage(old.union(new));
         }
+        self.geometry_check_needed = true;
         self.dirty = true;
     }
 
@@ -152,31 +157,27 @@ impl Compositor {
                 self.begin_settle(window);
             }
         }
+        self.geometry_check_needed = true;
         self.dirty = true;
     }
 
-    /// In copy mode only the damaged rectangles reach the screen. Some
-    /// drivers leave stale pixels (old borders, strips of the old
-    /// window) behind such partial updates while a window changes size,
-    /// so copy the whole frame then, including the settle repaints after
-    /// the resize ends.
+    /// During copy mode a resize gets a full update to cover both old and new
+    /// content while the persistent output buffer is being re-established.
     fn repaint_all_if_copying(&mut self) {
         if self.copy_mode {
             self.damage_everything();
         }
     }
 
-    /// Schedule the follow-up repaints for a window whose size just changed.
+    /// Schedule a small number of follow-up surface refreshes after a resize.
+    /// This only re-names the Composite pixmap; it does not change client
+    /// bit-gravity, clear the client window, or inject synthetic Expose events.
     pub(super) fn begin_settle(&mut self, window: Window) {
         self.repaint_all_if_copying();
         let now = Instant::now();
         let first = now + RESIZE_SETTLE_STEPS[0];
         match self.settling.get_mut(&window) {
             Some((due, _step)) => {
-                // Keep the existing repair sequence progressing during a
-                // continuous drag; resetting to step 0 on every motion would
-                // prevent the later Expose step from ever firing. Just make
-                // sure a repair is due soon.
                 if *due > first {
                     *due = first;
                 }
@@ -187,7 +188,7 @@ impl Compositor {
         }
     }
 
-    /// How long the event loop may sleep before a settle repaint is due.
+    /// How long the event loop may sleep before a settle refresh is due.
     pub fn settle_timeout(&self) -> Option<Duration> {
         if !self.active {
             return None;
@@ -199,7 +200,9 @@ impl Compositor {
             .min()
     }
 
-    /// Re-name and repaint every window whose settle step is due.
+    /// Re-name a resized top-level surface a few times while client rendering
+    /// settles. Geometry itself is always reconciled from the X server before
+    /// a frame is composed.
     pub(super) fn run_settle(&mut self, conn: &RustConnection) {
         if self.settling.is_empty() {
             return;
@@ -219,43 +222,12 @@ impl Compositor {
                 continue;
             }
             if let Some(entry) = self.windows.get_mut(&window) {
-                // Drop the named pixmap too: a surface taken mid-resize may be
-                // an intermediate size the server has since replaced.
                 release_surface(conn, entry);
-                if let Err(error) = forget_contents_on_resize(conn, window) {
-                    tracing::debug!(
-                        window = window,
-                        error = %error,
-                        "could not restore Forget bit gravity during resize settle"
-                    );
-                }
-                // Repainting what the client left in its pixmap cannot fix a
-                // strip the client never drew (the padding beside a terminal's
-                // cell grid, say): the stale pixels live in the window itself.
-                // Ask the client to redraw everything with a synthetic Expose,
-                // the same request a non-composited server makes for newly
-                // exposed area. It changes no pixels by itself.
-                if step >= 1 {
-                    let event = ExposeEvent {
-                        response_type: EXPOSE_EVENT,
-                        sequence: 0,
-                        window,
-                        x: 0,
-                        y: 0,
-                        width: entry.w,
-                        height: entry.h,
-                        count: 0,
-                    };
-                    let _ = conn.send_event(false, window, EventMask::EXPOSURE, event);
-                }
             }
             self.damage_window(window);
             self.repaint_all_if_copying();
             self.dirty = true;
-            // Schedule the next repair, or — after the last timed step —
-            // one final full-window pass once the Expose-driven repaint
-            // has had time to land, so a late-repainting client cannot
-            // leave stale texels behind in copy mode.
+
             let next = match RESIZE_SETTLE_STEPS.get(step + 1) {
                 Some(gap) => Some((now + *gap, step + 1)),
                 None if step + 1 == RESIZE_SETTLE_STEPS.len() => {

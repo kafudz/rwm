@@ -440,6 +440,7 @@ impl Wm {
                 // compositor. Observing it again would re-subtract an
                 // empty Damage and re-add the whole bounding rectangle.
                 event::dispatch_policy(self, evt);
+                self.drain_queued_events_before_present()?;
                 self.poll_popup_child();
                 self.present_compositor();
                 let _ = self.conn.flush();
@@ -449,9 +450,34 @@ impl Wm {
         };
         self.check_for_resume();
         event::dispatch(self, evt);
+        self.drain_queued_events_before_present()?;
         self.poll_popup_child();
         self.present_compositor();
         let _ = self.conn.flush();
+        Ok(())
+    }
+
+    /// Drain the X events already queued before submitting a frame. Configure,
+    /// reparent and damage notifications often arrive in bursts during a
+    /// toolkit resize; presenting between those events can expose intermediate
+    /// geometry for one refresh. Picom follows the same event-batch principle
+    /// before it adopts geometry and builds the next scene.
+    fn drain_queued_events_before_present(&mut self) -> Result<()> {
+        // Events collected during an active pointer grab were already fed to
+        // the compositor; dispatch only their WM policy here, then process the
+        // newer socket events normally.
+        while let Some(evt) = self.deferred_events.pop_front() {
+            event::dispatch_policy(self, evt);
+        }
+
+        const MAX_EVENTS_PER_BATCH: usize = 512;
+        for _ in 0..MAX_EVENTS_PER_BATCH {
+            let Some(evt) = self.conn.poll_for_event()? else {
+                break;
+            };
+            self.check_for_resume();
+            event::dispatch(self, evt);
+        }
         Ok(())
     }
 
