@@ -395,11 +395,39 @@ pub fn clock_text_parts(text: &str) -> Option<(&str, bool)> {
     }
 }
 
-/// Returns formatted clock time (without date or status icons) for the bar.
+/// Returns formatted clock time (without date or status icons).
 pub fn clock_text(caps_lock: bool) -> String {
     let (time_str, _) = format_clock_and_date();
     let caps = if caps_lock { "  [CAPS]" } else { "" };
     format!("{time_str}{caps}")
+}
+
+/// Returns the bar clock line: a compact day status (weekday, day of month
+/// and month) followed by the time, e.g. `Fri 25 Dec  14:32`. The locker
+/// keeps using [`clock_text`] because it draws its own full date line.
+pub fn bar_clock_text(caps_lock: bool) -> String {
+    format_local_bar_clock(unix_seconds() as i64 + local_offset_secs(), caps_lock)
+}
+
+/// Format `local_secs` (already shifted to local time) as the bar clock
+/// line, e.g. `Wed 25 Nov  23:30`.
+fn format_local_bar_clock(local_secs: i64, caps_lock: bool) -> String {
+    let p = civil_parts(local_secs);
+
+    const WEEKDAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+
+    let caps = if caps_lock { "  [CAPS]" } else { "" };
+    format!(
+        "{} {:02} {}  {:02}:{:02}{caps}",
+        WEEKDAYS[p.weekday as usize],
+        p.day,
+        MONTHS[p.month.saturating_sub(1) as usize],
+        p.hour,
+        p.minute
+    )
 }
 
 /// Format the local date/time with a small pure-Rust subset of strftime,
@@ -613,8 +641,9 @@ pub fn spawn_ticker(
                     }
                 }
 
-                // The bar clock shows HH:MM, so wake the window manager only
-                // when the minute changes (once a minute, not once a second).
+                // The bar clock changes once a minute (its day label flips
+                // at midnight, together with the minute), so wake the
+                // window manager only then (once a minute, not per second).
                 // Status and module snapshots above are published on change.
                 let minute = unix_seconds() / 60;
                 if last_minute != Some(minute) {
@@ -827,6 +856,27 @@ mod tests {
         assert_eq!(date, "Wed, Nov 25, 2026");
         // Before the epoch (negative local seconds) does not panic.
         assert_eq!(format_local(-60).0, "23:59");
+    }
+
+    #[test]
+    fn bar_clock_shows_the_day_before_the_time() {
+        // 2026-11-25 23:30 UTC, shifted to local time by the caller.
+        let utc: i64 = 1_795_649_400;
+        assert_eq!(format_local_bar_clock(utc, false), "Wed 25 Nov  23:30");
+        assert_eq!(
+            format_local_bar_clock(utc, true),
+            "Wed 25 Nov  23:30  [CAPS]"
+        );
+        // UTC+7 is already past midnight, on the next day.
+        assert_eq!(
+            format_local_bar_clock(utc + 7 * 3_600, false),
+            "Thu 26 Nov  06:30"
+        );
+        // The bar text still parses into (tail, caps) for the bar layout.
+        let bar_text = format_local_bar_clock(utc, true);
+        let (tail, caps) = clock_text_parts(&bar_text).expect("bar clock text parts");
+        assert!(caps);
+        assert_eq!(tail, "Wed 25 Nov  23:30");
     }
 
     #[test]

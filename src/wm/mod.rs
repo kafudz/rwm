@@ -378,7 +378,7 @@ impl Wm {
             caps_lock,
             hide_vacant_tags: config.hide_vacant_tags,
             urgent_blink: true,
-            clock_text: crate::clock::clock_text(caps_lock),
+            clock_text: crate::clock::bar_clock_text(caps_lock),
             network_text: initial_network_text,
             system_modules: decode_modules(&initial_system_text).unwrap_or_default(),
             system_text: initial_system_text,

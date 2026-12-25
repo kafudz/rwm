@@ -572,7 +572,7 @@ impl Wm {
         // that cadence, so redraw while any client is urgent even when the
         // clock text itself has not changed.
         self.urgent_blink = !self.urgent_blink;
-        let text = crate::clock::clock_text(self.caps_lock);
+        let text = crate::clock::bar_clock_text(self.caps_lock);
         let changed = text != self.clock_text;
         if changed {
             self.clock_text = text;
@@ -604,7 +604,7 @@ impl Wm {
             return;
         }
         self.caps_lock = caps;
-        self.clock_text = crate::clock::clock_text(caps);
+        self.clock_text = crate::clock::bar_clock_text(caps);
         self.refresh_systray().ok();
         self.draw_all_bars();
     }
