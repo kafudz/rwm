@@ -40,17 +40,17 @@ if git tag -l "$tag" | grep -q .; then
     exit 1
 fi
 
-# Keep Cargo.toml and both PKGBUILDs in lockstep (pkgver, and its git-describe
-# fallback in pkgver()).
+# Keep Cargo.toml and all PKGBUILDs in lockstep (pkgver, and the git-describe
+# fallback in the git PKGBUILD's pkgver()).
 sed -i "s/^version = \".*\"/version = \"$next\"/" Cargo.toml
-sed -i "s/^pkgver=.*/pkgver=$next/" packaging/git/PKGBUILD packaging/local/PKGBUILD
+sed -i "s/^pkgver=.*/pkgver=$next/" packaging/git/PKGBUILD packaging/local/PKGBUILD packaging/release/PKGBUILD
 sed -i "s/echo \"$major.$minor.$patch\"/echo \"$next\"/" packaging/git/PKGBUILD
 
 # Refresh only this package's lockfile entry (never hand-edit the lockfile:
 # sed on it previously matched the wrong package's version lines).
 cargo update -w --offline 2>/dev/null || cargo update -w
 
-git add Cargo.toml Cargo.lock packaging/git/PKGBUILD packaging/local/PKGBUILD
+git add Cargo.toml Cargo.lock packaging/git/PKGBUILD packaging/local/PKGBUILD packaging/release/PKGBUILD
 git commit -m "$msg"
 git tag "$tag"
 git push origin main

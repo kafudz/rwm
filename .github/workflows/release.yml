@@ -55,17 +55,20 @@ jobs:
         env:
           RELEASE_TAG: ${{ needs.release.outputs.tag }}
         run: |
-          # Normal VCS builds track main; releases must build the immutable
-          # tag source that CI just validated.
-          sed -i "s|#branch=main|#tag=$RELEASE_TAG|" packaging/git/PKGBUILD
-          grep -qF "#tag=$RELEASE_TAG" packaging/git/PKGBUILD
+          # The release PKGBUILD (pkgname=rwm, no "-git") builds the
+          # immutable v$pkgver tag, so the artifact is named
+          # rwm-<version>-<pkgrel>-<arch>.pkg.tar.zst. Fail if its pkgver
+          # does not match the tag CI just validated.
+          version=${RELEASE_TAG#v}
+          grep -qx "pkgver=$version" packaging/release/PKGBUILD
           useradd -m builder
           printf 'builder ALL=(ALL) NOPASSWD: ALL\n' > /etc/sudoers.d/builder
           chown -R builder:builder "$GITHUB_WORKSPACE"
-          runuser -u builder -- bash -c 'cd "$1/packaging/git" && makepkg -f' _ "$GITHUB_WORKSPACE"
+          runuser -u builder -- bash -c 'cd "$1/packaging/release" && makepkg -f' _ "$GITHUB_WORKSPACE"
+          ls -l packaging/release/*.pkg.tar.zst
       - name: Attach .pkg.tar.zst to the Release
         # Pinned by commit SHA (v2.3.2): this job holds contents: write.
         uses: softprops/action-gh-release@72f2c25fcb47643c292f7107632f7a47c1df5cd8 # v2.3.2
         with:
           tag_name: ${{ needs.release.outputs.tag }}
-          files: "packaging/git/*.pkg.tar.zst"
+          files: "packaging/release/*.pkg.tar.zst"
