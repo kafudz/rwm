@@ -493,9 +493,7 @@ impl Wm {
                 return Ok(event);
             }
             let settle = [
-                self.compositor
-                    .as_ref()
-                    .and_then(Compositor::settle_timeout),
+                self.compositor.as_ref().and_then(Compositor::wake_timeout),
                 self.compositor_retry_timeout(),
             ]
             .into_iter()

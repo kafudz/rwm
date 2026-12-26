@@ -367,6 +367,8 @@ pub struct Compositor {
     /// Small unmapped window that owns `_NET_WM_CM_Sn`.
     selection_window: Window,
     redirected: bool,
+    /// Present event context selected on the overlay, or `NONE`.
+    present_events: u32,
     selection_owned: bool,
     active: bool,
     /// A frame is waiting to be rendered.
@@ -378,6 +380,10 @@ pub struct Compositor {
     geometry_check_needed: bool,
     serial: u32,
     msc_ready: bool,
+    /// Since when a frame has been waiting for a buffer that never idles.
+    starved_since: Option<Instant>,
+    /// When this instance was created, for the MSC bootstrap watchdog.
+    started: Instant,
     /// At most one frame is queued at a time to avoid stale frames building up.
     pending_serial: Option<u32>,
     /// When the pending frame was submitted, for the completion watchdog.
@@ -393,6 +399,8 @@ pub struct Compositor {
     /// Diagnostic override: ask Present for a copy instead of a flip.
     force_copy: bool,
     policy: PresentPolicy,
+    /// Several CRTCs are active, so a page flip is impossible.
+    multi_crtc: bool,
     /// Copy mode retains one output image and applies tracked damage regions.
     copy_mode: bool,
     /// Back buffer that holds the persistent image in copy mode.
@@ -422,7 +430,6 @@ pub struct Compositor {
     children: Vec<Window>,
     buffers: [Buffer; 2],
     root_background: Option<RootBackground>,
-    root_damage: damage::Damage,
     /// Scratch XFixes region that receives the exact damaged parts.
     damage_parts: Region,
     /// Bounding box covering all pending screen-space damage.
@@ -523,6 +530,7 @@ impl Compositor {
             overlay_acquired: false,
             selection_window: x11rb::NONE,
             redirected: false,
+            present_events: x11rb::NONE,
             selection_owned: false,
             active: false,
             dirty: true,
@@ -530,6 +538,8 @@ impl Compositor {
             geometry_check_needed: true,
             serial: 0,
             msc_ready: false,
+            starved_since: None,
+            started: Instant::now(),
             pending_serial: None,
             pending_since: None,
             hole_retries: 0,
@@ -538,6 +548,7 @@ impl Compositor {
             copy_fallback_warned: false,
             force_copy,
             policy: PresentPolicy::from_env(),
+            multi_crtc: false,
             copy_mode: false,
             copy_buffer: None,
             copy_frames: 0,
@@ -566,7 +577,6 @@ impl Compositor {
                 },
             ],
             root_background: None,
-            root_damage: x11rb::NONE,
             damage_parts: x11rb::NONE,
             root_format,
             windows: HashMap::new(),
@@ -694,10 +704,10 @@ impl Compositor {
         self.load_root_background(conn);
         self.create_buffers(conn)?;
 
-        let root_damage = conn.generate_id()?;
-        conn.damage_create(root_damage, self.root, ReportLevel::NON_EMPTY)?
-            .check()?;
-        self.root_damage = root_damage;
+        // The root itself is deliberately not watched with Damage: its damage
+        // includes drawing on the overlay, so every presented frame would
+        // schedule another full repaint. Wallpaper changes arrive as
+        // PropertyNotify.
 
         let event_id = conn.generate_id()?;
         conn.present_select_input(
@@ -708,6 +718,7 @@ impl Compositor {
             PresentEventMask::COMPLETE_NOTIFY | PresentEventMask::IDLE_NOTIFY,
         )?
         .check()?;
+        self.present_events = event_id;
         // Ask Present for the current MSC asynchronously. Serial zero is
         // reserved for this bootstrap notification; rendered frames use 1+.
         conn.present_notify_msc(self.overlay, 0, 0, 0, 0)?.check()?;
@@ -726,12 +737,6 @@ impl Compositor {
     }
 
     fn create_buffers(&mut self, conn: &RustConnection) -> Result<()> {
-        if self.health.note_buffer_rebuild(Instant::now()) {
-            return Err(anyhow!(
-                "output buffers were reallocated more than {MAX_BUFFER_REBUILDS} times in {} s",
-                BUFFER_REBUILD_WINDOW.as_secs()
-            ));
-        }
         self.copy_buffer = None;
         for buffer in &mut self.buffers {
             if buffer.fence != x11rb::NONE {
@@ -860,13 +865,13 @@ impl Compositor {
 
     /// Pick flip or full-frame copy from the policy and the CRTC layout.
     fn choose_present_mode(&mut self, conn: &RustConnection) {
+        self.multi_crtc =
+            active_crtc_boxes(conn, self.root).is_some_and(|boxes| distinct_crtc_boxes(&boxes) > 1);
         match self.policy {
             PresentPolicy::Flip => {}
             PresentPolicy::DamageCopy => self.enter_copy_mode("RWM_PRESENT_MODE requested it"),
             PresentPolicy::Auto => {
-                if active_crtc_boxes(conn, self.root)
-                    .is_some_and(|boxes| distinct_crtc_boxes(&boxes) > 1)
-                {
+                if self.multi_crtc {
                     self.enter_copy_mode("the screen spans several CRTCs, so a flip is impossible");
                 }
             }
@@ -921,10 +926,6 @@ impl Compositor {
             let _ = conn.xfixes_destroy_region(self.damage_parts);
             self.damage_parts = x11rb::NONE;
         }
-        if self.root_damage != x11rb::NONE {
-            let _ = conn.damage_destroy(self.root_damage);
-            self.root_damage = x11rb::NONE;
-        }
 
         for buffer in &mut self.buffers {
             if buffer.fence != x11rb::NONE {
@@ -969,6 +970,16 @@ impl Compositor {
             let _ = conn.destroy_window(self.selection_window);
             self.selection_window = x11rb::NONE;
         }
+        // The overlay can outlive this instance, and so would its event
+        // selection: every rebuild would then add duplicate Present events.
+        if self.present_events != x11rb::NONE {
+            let _ = conn.present_select_input(
+                self.present_events,
+                self.overlay,
+                PresentEventMask::NO_EVENT,
+            );
+            self.present_events = x11rb::NONE;
+        }
         if self.overlay_acquired {
             let _ = conn.composite_release_overlay_window(self.root);
             self.overlay_acquired = false;
@@ -979,3 +990,7 @@ impl Compositor {
 #[cfg(test)]
 #[path = "tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "x_tests.rs"]
+mod x_tests;

@@ -52,16 +52,15 @@ impl Compositor {
         }
         match event {
             Event::DamageNotify(e) => {
-                if e.damage == self.root_damage || self.damage_index.contains_key(&e.damage) {
+                if self.damage_index.contains_key(&e.damage) {
                     // Windows parked off-screen must not force a full render
                     // every refresh. Their damage still has to be subtracted
                     // so the watch re-arms when they return.
-                    let visible = e.damage == self.root_damage
-                        || self
-                            .damage_index
-                            .get(&e.damage)
-                            .and_then(|window| self.windows.get(window))
-                            .is_none_or(|entry| !entry.off_screen(self.width, self.height));
+                    let visible = self
+                        .damage_index
+                        .get(&e.damage)
+                        .and_then(|window| self.windows.get(window))
+                        .is_none_or(|entry| !entry.off_screen(self.width, self.height));
 
                     // In copy mode the exact damaged parts are fetched first:
                     // the event's `area` covers only what was damaged when the
@@ -124,7 +123,9 @@ impl Compositor {
                             "Present frame completed"
                         );
                         if e.mode == present_proto::CompleteMode::SKIP {
-                            self.dirty = true;
+                            // The copy never happened and the frame's damage
+                            // is already consumed.
+                            self.damage_everything();
                         }
                     }
                     if self.pending_serial == Some(e.serial) {
@@ -340,7 +341,7 @@ impl Compositor {
         conn: &RustConnection,
         damage: damage::Damage,
     ) -> Option<Vec<Rectangle>> {
-        if self.copy_mode && self.damage_parts != x11rb::NONE && damage != self.root_damage {
+        if self.copy_mode && self.damage_parts != x11rb::NONE {
             if conn
                 .damage_subtract(damage, x11rb::NONE, self.damage_parts)
                 .is_ok()

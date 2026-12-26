@@ -1,0 +1,81 @@
+#!/bin/sh
+# Stress rwm's compositor on a private Xvfb: drags, tag switches, virtual
+# monitor changes and screen resizes. Fails on a crash, a compositor failure,
+# or an idle desktop that keeps presenting frames.
+# Xvfb has a single CRTC, so this cannot replace testing on real monitors.
+# usage: stress-test.sh [rwm] [smoke-client] [rounds]
+set -u
+BIN=${1:-./target/release/rwm}
+CLIENT=${2:-./target/release/examples/smoke-client}
+ROUNDS=${3:-15}
+for tool in Xvfb xdotool xrandr; do
+    command -v "$tool" >/dev/null 2>&1 || { echo "stress: $tool not found, skipping"; exit 0; }
+done
+[ -x "$BIN" ] && [ -x "$CLIENT" ] || { echo "stress: build rwm and the smoke-client example first"; exit 1; }
+
+: "${USER:=$(id -un)}"
+export USER DISPLAY=:97 NO_COLOR=1
+LOG=$(mktemp)
+Xvfb "$DISPLAY" -screen 0 1920x1080x24 >/dev/null 2>&1 &
+PIDS=$!
+trap 'kill $PIDS 2>/dev/null; wait 2>/dev/null; cp "$LOG" /tmp/stress.log; rm -f "$LOG"' EXIT INT TERM
+sleep 1
+RUST_LOG=rwm=debug "$BIN" >"$LOG" 2>&1 &
+WM=$!
+PIDS="$WM $PIDS"
+sleep 2
+for _ in 1 2 3 4; do
+    "$CLIENT" >/dev/null 2>&1 &
+    PIDS="$! $PIDS"
+done
+sleep 1
+
+fail() {
+    echo "stress: FAIL: $1"
+    grep -E "WARN|ERROR|panic" "$LOG" | head -20
+    exit 1
+}
+
+drag() { # button
+    xdotool mousemove 400 400 keydown alt mousedown "$1"
+    for p in "700 500" "1500 900" "100 100" "1900 1050" "600 300"; do
+        # shellcheck disable=SC2086
+        xdotool mousemove $p
+        sleep 0.02
+    done
+    xdotool mouseup "$1" keyup alt
+}
+
+i=0
+while [ "$i" -lt "$ROUNDS" ]; do
+    i=$((i + 1))
+    drag 1
+    drag 3
+    xdotool key alt+2 key alt+1
+    case $((i % 3)) in
+    0) # two virtual side-by-side monitors, then back to one
+        xrandr --setmonitor L 960/250x1080/270+0+0 screen >/dev/null
+        xrandr --setmonitor R 960/250x1080/270+960+0 none >/dev/null
+        sleep 0.2
+        drag 1
+        xrandr --delmonitor L
+        xrandr --delmonitor R
+        ;;
+    1) # shrink the screen and restore it, as an output change would
+        xrandr --output screen --off --fb 1280x720 || fail "could not resize the screen"
+        sleep 0.2
+        xrandr --output screen --mode 1920x1080 --fb 1920x1080 || fail "could not restore the screen"
+        ;;
+    esac
+    sleep 0.2
+    kill -0 "$WM" 2>/dev/null || fail "rwm exited in round $i"
+done
+
+sleep 3
+before=$(grep -c "Present frame completed" "$LOG")
+sleep 5
+after=$(grep -c "Present frame completed" "$LOG")
+[ "$before" -gt 0 ] || fail "no frame was ever presented"
+[ $((after - before)) -le 10 ] || fail "idle desktop presented $((after - before)) frames in 5 s"
+grep -qE "compositor stopped|panic" "$LOG" && fail "compositor failure in log"
+echo "stress: OK ($ROUNDS rounds, $after frames, $((after - before)) while idle)"

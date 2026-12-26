@@ -30,20 +30,53 @@ impl Compositor {
                 tracing::warn!("Present did not complete a frame in 2 s; releasing the slot");
                 self.pending_serial = None;
                 self.pending_since = None;
-                self.dirty = true;
+                // Its damage was consumed and may never have reached the screen.
+                self.damage_everything();
                 if self.health.note_stall() {
                     self.fail(conn, "Present stopped completing frames");
                     return;
                 }
             }
         }
+        // Without the first MSC reply no frame is ever rendered, while the
+        // redirected screen stays frozen.
+        if !self.msc_ready && self.started.elapsed() > PENDING_FRAME_TIMEOUT {
+            self.fail(conn, "Present never reported the display clock");
+            return;
+        }
         self.run_settle(conn);
         if !self.dirty {
+            return;
+        }
+        if let Err(err) = self.recover_starved_buffers(conn) {
+            self.fail(conn, &format!("{err:#}"));
             return;
         }
         if let Err(err) = self.render(conn) {
             self.fail(conn, &format!("{err:#}"));
         }
+    }
+
+    /// Without its IdleNotify a buffer stays busy forever, and with no free
+    /// buffer nothing is submitted, so no other watchdog would ever fire.
+    /// Replace the buffers: the server keeps its own reference to any pixmap
+    /// it is still reading.
+    fn recover_starved_buffers(&mut self, conn: &RustConnection) -> Result<()> {
+        if !self.msc_ready || self.pending_serial.is_some() || self.ready() {
+            self.starved_since = None;
+            return Ok(());
+        }
+        let since = *self.starved_since.get_or_insert_with(Instant::now);
+        if since.elapsed() > PENDING_FRAME_TIMEOUT {
+            tracing::warn!("Present never released the output buffers; replacing them");
+            self.starved_since = None;
+            if self.health.note_buffer_rebuild(Instant::now()) {
+                return Err(anyhow!("output buffers keep getting stuck"));
+            }
+            self.create_buffers(conn)?;
+            self.damage_everything();
+        }
+        Ok(())
     }
 
     /// True when the compositor shut itself down after a failure and the WM
@@ -66,9 +99,7 @@ impl Compositor {
             return Ok(());
         }
 
-        if !self.apply_pending_resize(conn)? {
-            return Ok(());
-        }
+        self.apply_pending_resize(conn)?;
 
         // In copy mode, periodically probe whether page flips work again
         // (e.g. after a transient post-resume downgrade latched copy mode).
@@ -76,7 +107,7 @@ impl Compositor {
         // completion leaves copy mode (see the CompleteNotify handler).
         let flip_probe = flip_probe_due(
             self.copy_mode,
-            self.policy == PresentPolicy::Auto,
+            self.policy == PresentPolicy::Auto && !self.multi_crtc,
             self.force_copy,
             self.copy_frames,
         );
@@ -128,6 +159,9 @@ impl Compositor {
         // dimensions (abandoning the frame keeps the previous screen
         // intact, so this also avoids a flash during rapid resizes).
         if let Some(area) = repair_area {
+            // `frame_damage` consumed every pending rectangle, including ones
+            // unrelated to the resized window: queue them again.
+            self.add_damage(region);
             self.add_damage(area);
             self.dirty = true;
             return Ok(());
@@ -172,25 +206,19 @@ impl Compositor {
         Ok(())
     }
 
-    /// Apply a queued screen resize. Returns `false` when a buffer is
-    /// still in use and the caller must defer the frame.
-    fn apply_pending_resize(&mut self, conn: &RustConnection) -> Result<bool> {
-        if let Some((width, height)) = self.pending_size {
+    /// Apply a queued screen resize. Busy buffers can be freed at once (the
+    /// server holds its own reference), whereas waiting would stall: a
+    /// flipped buffer only idles when a later frame replaces it.
+    pub(super) fn apply_pending_resize(&mut self, conn: &RustConnection) -> Result<()> {
+        if let Some((width, height)) = self.pending_size.take() {
             if width != self.width || height != self.height {
-                // Never free or resize a pixmap the server may still be
-                // scanning or copying from.
-                if self.buffers.iter().any(|buffer| buffer.in_use) {
-                    self.dirty = true;
-                    return Ok(false);
-                }
                 self.width = width;
                 self.height = height;
                 self.create_buffers(conn)?;
                 self.damage_everything();
             }
-            self.pending_size = None;
         }
-        Ok(true)
+        Ok(())
     }
 
     /// Pick a free output buffer. Copy mode keeps one persistent image and
@@ -537,7 +565,10 @@ impl Compositor {
         self.pending_since = Some(Instant::now());
         if flip_probe {
             self.probe_serial = Some(self.serial);
-        } else if self.copy_mode {
+        }
+        // A probe counts too. Otherwise the counter stays on a probe
+        // boundary and a failed probe repeats on every refresh.
+        if self.copy_mode {
             self.copy_frames = self.copy_frames.saturating_add(1);
         }
         self.hole_retries = 0;

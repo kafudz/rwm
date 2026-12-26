@@ -192,8 +192,31 @@ impl Compositor {
         }
     }
 
-    /// How long the event loop may sleep before a settle refresh is due.
-    pub fn settle_timeout(&self) -> Option<Duration> {
+    /// How long the event loop may sleep before the compositor needs to run:
+    /// a settle refresh, a Present watchdog, or a pending rebuild. Without
+    /// this an idle desktop never wakes to notice a stuck frame.
+    pub fn wake_timeout(&self) -> Option<Duration> {
+        if self.failed {
+            return Some(Duration::ZERO);
+        }
+        if !self.active {
+            return None;
+        }
+        // The watchdogs compare with `>`, so wake just past the limit.
+        let limit = PENDING_FRAME_TIMEOUT + Duration::from_millis(1);
+        let watchdog = self
+            .pending_since
+            .or(self.starved_since)
+            .or_else(|| (!self.msc_ready).then_some(self.started))
+            .map(|since| limit.saturating_sub(since.elapsed()));
+        [self.settle_timeout(), watchdog]
+            .into_iter()
+            .flatten()
+            .min()
+    }
+
+    /// How long until the next settle refresh is due.
+    fn settle_timeout(&self) -> Option<Duration> {
         if !self.active {
             return None;
         }
