@@ -64,13 +64,13 @@ impl Compositor {
         if rects.is_empty() {
             rects.push(area.rectangle());
         }
-        FrameDamage::Region(area, rects)
+        FrameDamage::Region(rects)
     }
 
     /// Damage the on-screen rectangle of a top-level window, or everything
     /// when the window is not tracked.
     pub(super) fn damage_window(&mut self, window: Window) {
-        match self.windows.get(&window).map(WindowEntry::outer_area) {
+        match self.windows.get(&window).map(WindowEntry::paint_area) {
             Some(area) => self.add_damage(area),
             None => self.damage_everything(),
         }
@@ -97,6 +97,29 @@ impl Compositor {
     }
 
     /// True when another frame can be submitted without waiting for Present.
+    /// True while a resized window still shows its old contents. Interactive
+    /// resizes wait for this, so they advance at the client's redraw rate.
+    pub fn resize_pending(&self) -> bool {
+        self.active && self.windows.values().any(|entry| entry.held.is_some())
+    }
+
+    /// Switch to the new surface of every held window matching `done`.
+    pub(super) fn end_holds(&mut self, conn: &RustConnection, done: impl Fn(Window, Hold) -> bool) {
+        let ended: Vec<Window> = self
+            .windows
+            .iter()
+            .filter(|(&window, entry)| entry.held.is_some_and(|hold| done(window, hold)))
+            .map(|(&window, _)| window)
+            .collect();
+        for window in ended {
+            if let Some(entry) = self.windows.get_mut(&window) {
+                release_surface(conn, entry);
+            }
+            self.damage_window(window);
+            self.dirty = true;
+        }
+    }
+
     pub fn ready(&self) -> bool {
         self.active
             && self.msc_ready
@@ -132,10 +155,10 @@ impl Compositor {
             return;
         }
         if let Some(entry) = self.windows.get_mut(&window) {
-            let old = entry.outer_area();
+            let old = entry.paint_area();
             entry.x = clamp_i16(i64::from(x));
             entry.y = clamp_i16(i64::from(y));
-            let new = entry.outer_area();
+            let new = entry.paint_area();
             self.add_damage(old.union(new));
         }
         self.geometry_check_needed = true;
@@ -155,14 +178,32 @@ impl Compositor {
         if !self.active {
             return;
         }
+        let damage = self
+            .damage_index
+            .iter()
+            .find_map(|(&damage, &owner)| (owner == window).then_some(damage));
         if let Some(entry) = self.windows.get_mut(&window) {
             if entry.w != w || entry.h != h || entry.bw != bw {
-                let old = entry.outer_area();
+                let old = entry.paint_area();
                 entry.w = w;
                 entry.h = h;
                 entry.bw = bw;
-                release_surface(conn, entry);
-                let new = entry.outer_area();
+                // The new backing pixmap is blank until the client redraws,
+                // so keep showing the old one. Resetting the damage object
+                // makes that redraw announce itself.
+                let reset = damage
+                    .filter(|_| entry.picture.is_some())
+                    .and_then(|damage| conn.damage_subtract(damage, x11rb::NONE, x11rb::NONE).ok());
+                match reset {
+                    Some(cookie) => {
+                        entry.held = Some(Hold {
+                            until: Instant::now() + RESIZE_HOLD,
+                            after: cookie.sequence_number() as u16,
+                        });
+                    }
+                    None => release_surface(conn, entry),
+                }
+                let new = entry.paint_area();
                 self.add_damage(old.union(new));
                 self.begin_settle(window);
             }
@@ -209,7 +250,18 @@ impl Compositor {
             .or(self.starved_since)
             .or_else(|| (!self.msc_ready).then_some(self.started))
             .map(|since| limit.saturating_sub(since.elapsed()));
-        [self.settle_timeout(), watchdog]
+        let hold = self
+            .windows
+            .values()
+            .filter_map(|entry| entry.held)
+            .map(|hold| hold.until.saturating_duration_since(Instant::now()))
+            .min();
+        let unredirect = self
+            .covered_since
+            .filter(|_| !self.unredirected && self.pending_serial.is_none())
+            .map(|since| UNREDIRECT_DELAY.saturating_sub(since.elapsed()));
+        let fade = self.fade_timeout();
+        [self.settle_timeout(), watchdog, hold, unredirect, fade]
             .into_iter()
             .flatten()
             .min()
@@ -249,7 +301,9 @@ impl Compositor {
                 continue;
             }
             if let Some(entry) = self.windows.get_mut(&window) {
-                release_surface(conn, entry);
+                if entry.held.is_none() {
+                    release_surface(conn, entry);
+                }
             }
             // Re-arm Forget bit gravity: a toolkit may have reset it since
             // manage/prepare, and retained texels (a shifted old border

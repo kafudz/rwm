@@ -10,7 +10,8 @@ impl Wm {
             return;
         }
         match Compositor::new(&self.conn, self.root, self.screen_num) {
-            Ok(compositor) => {
+            Ok(mut compositor) => {
+                compositor.set_effects(self.config.shadows, self.config.animations);
                 // Existing windows were scanned before the compositor started.
                 // Their default NorthWest bit gravity could have copied old
                 // border pixels into their current backing pixmaps on earlier

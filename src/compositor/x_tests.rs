@@ -1,5 +1,6 @@
 //! Frame-pipeline regression tests against a real X server. Ignored by
-//! default; run with `xvfb-run -a cargo test -- --ignored --test-threads=1`.
+//! default; run with `xvfb-run -a -s "-noreset -screen 0 800x600x24" cargo test -- --ignored
+//! --test-threads=1`. Without `-noreset` the server restarts between tests.
 
 use super::*;
 
@@ -257,8 +258,44 @@ fn check_screen(conn: &RustConnection, root: Window, windows: &[TestWindow], ste
     assert_eq!(wrong, 0, "{step}: {wrong} stale or wrong pixels");
 }
 
-fn stress(copy_mode: bool, seed: u64) {
+fn screenshot(conn: &RustConnection, root: Window) -> Vec<u8> {
+    let screen = conn.get_geometry(root).unwrap().reply().unwrap();
+    conn.get_image(
+        ImageFormat::Z_PIXMAP,
+        root,
+        0,
+        0,
+        screen.width,
+        screen.height,
+        !0,
+    )
+    .unwrap()
+    .reply()
+    .unwrap()
+    .data
+}
+
+/// With shadows and translucency there is no simple model of the screen, but
+/// incremental repaints must still equal a repaint of everything.
+fn check_incremental(conn: &RustConnection, comp: &mut Compositor, step: &str) {
+    let incremental = screenshot(conn, comp.root);
+    comp.damage_everything();
+    pump(conn, comp);
+    let full = screenshot(conn, comp.root);
+    let wrong = incremental
+        .chunks_exact(4)
+        .zip(full.chunks_exact(4))
+        .filter(|(a, b)| a[..3] != b[..3])
+        .count();
+    assert_eq!(
+        wrong, 0,
+        "{step}: {wrong} pixels differ from a full repaint"
+    );
+}
+
+fn stress(copy_mode: bool, seed: u64, effects: bool) {
     use x11rb::protocol::xproto::{ConfigureWindowAux, StackMode};
+    use x11rb::wrapper::ConnectionExt as _;
     let (conn, mut comp) = fixture();
     let (client, _) = x11rb::connect(None).unwrap();
     let root = comp.root;
@@ -270,6 +307,13 @@ fn stress(copy_mode: bool, seed: u64) {
         PresentPolicy::Flip
     };
     comp.damage_everything();
+    comp.set_effects(effects, effects);
+    let opacity = client
+        .intern_atom(false, b"_NET_WM_WINDOW_OPACITY")
+        .unwrap()
+        .reply()
+        .unwrap()
+        .atom;
     let mut rng = Rng(seed);
     let mut windows: Vec<TestWindow> = Vec::new();
     for step in 0..300 {
@@ -281,6 +325,7 @@ fn stress(copy_mode: bool, seed: u64) {
             comp = Compositor::new(&conn, root, screen).expect("rebuild");
             comp.policy = policy;
             comp.copy_mode = copy_mode;
+            comp.set_effects(effects, effects);
             comp.damage_everything();
         }
         // Several changes per frame, so events queue up behind rendering.
@@ -350,6 +395,18 @@ fn stress(copy_mode: bool, seed: u64) {
                     client.destroy_window(id).unwrap();
                     windows.remove(i);
                 }
+                _ if effects => {
+                    let value = [rng.below(u32::MAX), u32::MAX][rng.below(2) as usize];
+                    client
+                        .change_property32(
+                            x11rb::protocol::xproto::PropMode::REPLACE,
+                            id,
+                            opacity,
+                            x11rb::protocol::xproto::AtomEnum::CARDINAL,
+                            &[value],
+                        )
+                        .unwrap();
+                }
                 _ => {}
             }
         }
@@ -363,7 +420,12 @@ fn stress(copy_mode: bool, seed: u64) {
             continue;
         }
         pump(&conn, &mut comp);
-        check_screen(&conn, root, &windows, &format!("seed {seed} step {step}"));
+        let label = format!("seed {seed} step {step}");
+        if effects {
+            check_incremental(&conn, &mut comp, &label);
+        } else {
+            check_screen(&conn, root, &windows, &label);
+        }
     }
     comp.shutdown(&conn);
 }
@@ -372,14 +434,14 @@ fn stress(copy_mode: bool, seed: u64) {
 #[ignore = "needs an X server"]
 fn randomized_scene_matches_in_copy_mode() {
     for seed in [1, 0x5eed] {
-        stress(true, seed);
+        stress(true, seed, false);
     }
 }
 
 #[test]
 #[ignore = "needs an X server"]
 fn randomized_scene_matches_in_flip_mode() {
-    stress(false, 7);
+    stress(false, 7, false);
 }
 
 #[test]
@@ -391,5 +453,293 @@ fn failed_flip_probe_is_not_repeated_on_every_frame() {
     comp.copy_frames = COPY_FLIP_PROBE_INTERVAL;
     comp.damage_everything();
     pump(&conn, &mut comp);
+    comp.shutdown(&conn);
+}
+
+/// Render without waiting for the compositor to settle.
+fn spin(conn: &RustConnection, comp: &mut Compositor, time: Duration) {
+    let end = Instant::now() + time;
+    while Instant::now() < end {
+        while let Some(event) = conn.poll_for_event().unwrap() {
+            comp.observe(conn, &event);
+        }
+        comp.present_if_dirty(conn);
+        conn.flush().unwrap();
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+const BACKGROUND: u32 = 0x80_00_00;
+const CONTENT: u32 = 0x00_80_00;
+
+fn pixel(conn: &RustConnection, root: Window, x: i16, y: i16) -> u32 {
+    let image = conn
+        .get_image(ImageFormat::Z_PIXMAP, root, x, y, 1, 1, !0)
+        .unwrap()
+        .reply()
+        .unwrap();
+    u32::from_le_bytes([image.data[0], image.data[1], image.data[2], 0])
+}
+
+fn draw(client: &RustConnection, window: Window, gc: u32, w: u16, h: u16) {
+    let area = x11rb::protocol::xproto::Rectangle {
+        x: 0,
+        y: 0,
+        width: w,
+        height: h,
+    };
+    client.poly_fill_rectangle(window, gc, &[area]).unwrap();
+    client.get_input_focus().unwrap().reply().unwrap();
+}
+
+/// A painted 200x200 window, then resized the way the WM does it, with the
+/// client not having redrawn yet.
+fn resized_before_redraw(
+    copy_mode: bool,
+) -> (RustConnection, Compositor, RustConnection, u32, u32) {
+    let (conn, mut comp) = fixture();
+    let (client, _) = x11rb::connect(None).unwrap();
+    let root = comp.root;
+    watch_root(&conn, root);
+    comp.copy_mode = copy_mode;
+    let window = client.generate_id().unwrap();
+    client
+        .create_window(
+            x11rb::COPY_DEPTH_FROM_PARENT,
+            window,
+            root,
+            0,
+            0,
+            200,
+            200,
+            0,
+            WindowClass::INPUT_OUTPUT,
+            x11rb::COPY_FROM_PARENT,
+            &CreateWindowAux::new().background_pixel(BACKGROUND),
+        )
+        .unwrap();
+    client.map_window(window).unwrap();
+    let gc = client.generate_id().unwrap();
+    client
+        .create_gc(
+            gc,
+            window,
+            &x11rb::protocol::xproto::CreateGCAux::new().foreground(CONTENT),
+        )
+        .unwrap();
+    client.get_input_focus().unwrap().reply().unwrap();
+    comp.sync_needed = true;
+    comp.damage_everything();
+    pump(&conn, &mut comp);
+    draw(&client, window, gc, 200, 200);
+    pump(&conn, &mut comp);
+    assert_eq!(pixel(&conn, root, 50, 50), CONTENT);
+
+    let aux = x11rb::protocol::xproto::ConfigureWindowAux::new()
+        .width(300)
+        .height(300);
+    conn.configure_window(window, &aux).unwrap();
+    comp.resize_window(&conn, window, 300, 300, 0);
+    spin(&conn, &mut comp, Duration::from_millis(40));
+    (conn, comp, client, window, gc)
+}
+
+#[test]
+#[ignore = "needs an X server"]
+fn resize_keeps_old_contents_until_the_client_redraws() {
+    for copy_mode in [true, false] {
+        let (conn, mut comp, client, window, gc) = resized_before_redraw(copy_mode);
+        let root = comp.root;
+        assert_eq!(
+            pixel(&conn, root, 50, 50),
+            CONTENT,
+            "blank window shown before the client redrew"
+        );
+        draw(&client, window, gc, 300, 300);
+        spin(&conn, &mut comp, Duration::from_millis(40));
+        assert_eq!(pixel(&conn, root, 250, 250), CONTENT, "new size not shown");
+        comp.shutdown(&conn);
+        client.destroy_window(window).unwrap();
+    }
+}
+
+#[test]
+#[ignore = "needs an X server"]
+fn a_client_that_never_redraws_is_not_held_forever() {
+    let (conn, mut comp, client, window, _) = resized_before_redraw(true);
+    pump(&conn, &mut comp);
+    spin(&conn, &mut comp, Duration::from_millis(200));
+    assert_eq!(pixel(&conn, comp.root, 250, 250), BACKGROUND);
+    comp.shutdown(&conn);
+    client.destroy_window(window).unwrap();
+}
+
+#[test]
+#[ignore = "needs an X server"]
+fn opaque_fullscreen_window_suspends_compositing() {
+    let (conn, mut comp) = fixture();
+    let (client, _) = x11rb::connect(None).unwrap();
+    let root = comp.root;
+    watch_root(&conn, root);
+    let (width, height) = (comp.width, comp.height);
+    let make = |w: u16, h: u16| {
+        let id = client.generate_id().unwrap();
+        client
+            .create_window(
+                x11rb::COPY_DEPTH_FROM_PARENT,
+                id,
+                root,
+                0,
+                0,
+                w,
+                h,
+                0,
+                WindowClass::INPUT_OUTPUT,
+                x11rb::COPY_FROM_PARENT,
+                &CreateWindowAux::new().background_pixel(BACKGROUND),
+            )
+            .unwrap();
+        client.map_window(id).unwrap();
+        client.get_input_focus().unwrap().reply().unwrap();
+        id
+    };
+    for cycle in 0..3 {
+        let full = make(width, height);
+        spin(&conn, &mut comp, Duration::from_millis(400));
+        assert!(!comp.is_compositing(), "cycle {cycle}: still composing");
+
+        let gc = client.generate_id().unwrap();
+        let aux = x11rb::protocol::xproto::CreateGCAux::new().foreground(CONTENT);
+        client.create_gc(gc, full, &aux).unwrap();
+        let serial = comp.serial;
+        draw(&client, full, gc, width, height);
+        spin(&conn, &mut comp, Duration::from_millis(50));
+        assert_eq!(pixel(&conn, root, 50, 50), CONTENT, "not drawn directly");
+        assert_eq!(comp.serial, serial, "frames composed while unredirected");
+
+        // Anything on top brings the compositor straight back.
+        let popup = make(100, 100);
+        spin(&conn, &mut comp, Duration::from_millis(150));
+        assert!(comp.is_compositing(), "cycle {cycle}: did not resume");
+        assert_eq!(pixel(&conn, root, 50, 50), BACKGROUND, "popup not shown");
+        assert_eq!(pixel(&conn, root, 200, 200), CONTENT, "stale after resume");
+
+        client.destroy_window(popup).unwrap();
+        client.destroy_window(full).unwrap();
+        client.get_input_focus().unwrap().reply().unwrap();
+        spin(&conn, &mut comp, Duration::from_millis(100));
+    }
+    comp.shutdown(&conn);
+}
+
+#[test]
+#[ignore = "needs an X server"]
+fn shadows_and_opacity_repaint_cleanly() {
+    for copy_mode in [true, false] {
+        stress(copy_mode, 0xfade, true);
+    }
+}
+
+#[test]
+#[ignore = "needs an X server"]
+fn effects_change_the_pixels_they_should() {
+    use x11rb::wrapper::ConnectionExt as _;
+    let (conn, mut comp) = fixture();
+    comp.set_effects(true, true);
+    let (client, _) = x11rb::connect(None).unwrap();
+    let root = comp.root;
+    watch_root(&conn, root);
+    let make = |x: i16, color: u32| {
+        let id = client.generate_id().unwrap();
+        client
+            .create_window(
+                x11rb::COPY_DEPTH_FROM_PARENT,
+                id,
+                root,
+                x,
+                100,
+                100,
+                100,
+                0,
+                WindowClass::INPUT_OUTPUT,
+                x11rb::COPY_FROM_PARENT,
+                &CreateWindowAux::new().background_pixel(color),
+            )
+            .unwrap();
+        client.map_window(id).unwrap();
+        client.get_input_focus().unwrap().reply().unwrap();
+        id
+    };
+    let below = make(100, 0x00_ff_00);
+    pump(&conn, &mut comp);
+    // Shadow: the wallpaper is black here, so compare against a white window.
+    let white = make(300, 0xff_ff_ff);
+    let above = make(402, 0x00_00_ff);
+    spin(&conn, &mut comp, Duration::from_millis(30));
+    let fading = pixel(&conn, root, 450, 150);
+    assert!(fading > 0 && fading < 0xff, "not fading in: {fading:#x}");
+    spin(&conn, &mut comp, Duration::from_millis(300));
+    assert_eq!(
+        pixel(&conn, root, 450, 150),
+        0x00_00_ff,
+        "fade never finished"
+    );
+    let shaded = pixel(&conn, root, 398, 150) & 0xff;
+    assert!(shaded < 0xff, "no shadow cast on the neighbour");
+    assert_eq!(pixel(&conn, root, 320, 150), 0xff_ff_ff);
+
+    let atom = client
+        .intern_atom(false, b"_NET_WM_WINDOW_OPACITY")
+        .unwrap()
+        .reply()
+        .unwrap()
+        .atom;
+    client
+        .change_property32(
+            x11rb::protocol::xproto::PropMode::REPLACE,
+            below,
+            atom,
+            x11rb::protocol::xproto::AtomEnum::CARDINAL,
+            &[u32::MAX / 2],
+        )
+        .unwrap();
+    client.get_input_focus().unwrap().reply().unwrap();
+    spin(&conn, &mut comp, Duration::from_millis(100));
+    let green = (pixel(&conn, root, 150, 150) >> 8) & 0xff;
+    assert!((0x70..0x90).contains(&green), "not half opaque: {green:#x}");
+
+    for id in [below, white, above] {
+        client.destroy_window(id).unwrap();
+    }
+    comp.shutdown(&conn);
+}
+
+#[test]
+#[ignore = "needs an X server"]
+fn flip_mode_repaints_only_what_changed() {
+    let (conn, mut comp) = fixture();
+    comp.copy_mode = false;
+    comp.policy = PresentPolicy::Flip;
+    // Two full frames bring both buffers up to date.
+    for _ in 0..2 {
+        comp.damage_everything();
+        pump(&conn, &mut comp);
+    }
+    // Mark a far corner of both buffers: a partial repaint leaves it alone.
+    for buffer in &comp.buffers {
+        let gc = conn.generate_id().unwrap();
+        let aux = x11rb::protocol::xproto::CreateGCAux::new().foreground(CONTENT);
+        conn.create_gc(gc, buffer.pixmap, &aux).unwrap();
+        draw(&conn, buffer.pixmap, gc, 10, 10);
+    }
+    comp.add_damage(Area::new(300, 300, 20, 20));
+    pump(&conn, &mut comp);
+    for buffer in &comp.buffers {
+        assert_eq!(
+            pixel(&conn, buffer.pixmap, 5, 5),
+            CONTENT,
+            "full-screen repaint for a small change"
+        );
+    }
     comp.shutdown(&conn);
 }

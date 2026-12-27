@@ -5,6 +5,19 @@ with a built-in tear-free compositor, status bar and application launcher.
 Our own code contains no `unsafe`; the only C library linked is libpam
 (via the `pam` crate) for screen-locker authentication.
 
+### Effects
+
+The compositor draws drop shadows, fades new windows in and honors
+`_NET_WM_WINDOW_OPACITY`. Turn the first two off with `shadows` and
+`animations` in `src/config.rs`.
+
+### Fullscreen unredirect
+
+While an opaque window covers the whole screen for 200 ms, rwm stops
+compositing so the window is drawn directly. It resumes as soon as anything
+appears on top. With several monitors this only applies if one window spans all
+of them. Set `RWM_NO_UNREDIRECT=1` to disable it.
+
 ## Platform
 
 Linux only. rwm uses `pidfd_open` (kernel ≥ 5.3) via `rustix` for

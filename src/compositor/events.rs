@@ -53,6 +53,12 @@ impl Compositor {
         match event {
             Event::DamageNotify(e) => {
                 if self.damage_index.contains_key(&e.damage) {
+                    // The client has drawn since its window was resized.
+                    if let Some(&drawn) = self.damage_index.get(&e.damage) {
+                        self.end_holds(conn, |window, hold| {
+                            window == drawn && e.sequence.wrapping_sub(hold.after) as i16 >= 0
+                        });
+                    }
                     // Windows parked off-screen must not force a full render
                     // every refresh. Their damage still has to be subtracted
                     // so the watch re-arms when they return.
@@ -208,6 +214,9 @@ impl Compositor {
             }
             Event::MapNotify(e) => {
                 if e.window != self.overlay {
+                    if self.animations && e.event == self.root {
+                        self.fading.insert(e.window, Instant::now());
+                    }
                     // A mapped descendant is part of its owning top-level
                     // surface: repaint just that surface. A mapped tracked
                     // top-level likewise only needs its own repaint.
@@ -236,6 +245,7 @@ impl Compositor {
                         self.damage_window(e.window);
                     }
                     self.remove_window(conn, e.window);
+                    self.fading.remove(&e.window);
                     self.children.retain(|&window| window != e.window);
                     self.dirty = true;
                 }
@@ -251,6 +261,7 @@ impl Compositor {
                     }
                     self.remove_window(conn, e.window);
                     self.remove_watched(conn, e.window);
+                    self.fading.remove(&e.window);
                     self.children.retain(|&window| window != e.window);
                     self.dirty = true;
                 }
@@ -310,6 +321,14 @@ impl Compositor {
                 if e.window == self.root && self.root_pixmap_atoms.contains(&e.atom) {
                     self.load_root_background(conn);
                     self.damage_everything();
+                }
+                if e.atom == self.opacity_atom {
+                    let opacity = read_opacity(conn, e.window, e.atom);
+                    if let Some(entry) = self.windows.get_mut(&e.window) {
+                        entry.opacity = opacity;
+                        self.damage_window(e.window);
+                        self.dirty = true;
+                    }
                 }
             }
             // A CRTC change can alter whether a page flip is possible even

@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::util::clamp_u16;
+use x11rb::errors::ConnectionError;
 
 /// State shared by the move and resize drags, captured before the grab.
 struct DragSession {
@@ -188,7 +189,7 @@ impl Wm {
         let mut applied = initial_applied;
         let mut released = false;
         while !released {
-            let Ok(first) = self.conn.wait_for_event() else {
+            let Ok(first) = self.next_drag_event() else {
                 break;
             };
             let mut motion = None;
@@ -220,9 +221,15 @@ impl Wm {
             // the real window. With a compositor, Present completion is the
             // pacing clock and no wall-clock sleep is needed. Without one, the
             // refresh-rate cap still protects direct rendering.
-            let compositor_active = self.compositor.as_ref().is_some_and(Compositor::is_active);
-            let ready =
-                !compositor_active || self.compositor.as_ref().is_some_and(Compositor::ready);
+            let compositor_active = self
+                .compositor
+                .as_ref()
+                .is_some_and(Compositor::is_compositing);
+            let ready = !compositor_active
+                || self
+                    .compositor
+                    .as_ref()
+                    .is_some_and(|c| c.ready() && !c.resize_pending());
             if ready && desired != applied {
                 apply(self, session, desired);
                 applied = desired;
@@ -241,6 +248,25 @@ impl Wm {
                 apply(self, session, desired);
             }
         }
+    }
+
+    /// Wait for the next event of a drag. While a resized window is held,
+    /// keep the compositor running so the hold can expire even if the
+    /// pointer has stopped.
+    fn next_drag_event(&mut self) -> Result<x11rb::protocol::Event, ConnectionError> {
+        while self
+            .compositor
+            .as_ref()
+            .is_some_and(Compositor::resize_pending)
+        {
+            if let Some(event) = self.conn.poll_for_event()? {
+                return Ok(event);
+            }
+            self.present_compositor();
+            self.conn.flush()?;
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        self.conn.wait_for_event()
     }
 
     fn finish_drag(&mut self, session: &DragSession) {

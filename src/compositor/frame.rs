@@ -3,7 +3,20 @@
 use super::*;
 
 pub(crate) fn descendant_event_mask(existing: EventMask) -> EventMask {
-    existing | EventMask::STRUCTURE_NOTIFY | EventMask::SUBSTRUCTURE_NOTIFY
+    existing
+        | EventMask::STRUCTURE_NOTIFY
+        | EventMask::SUBSTRUCTURE_NOTIFY
+        // `_NET_WM_WINDOW_OPACITY` changes.
+        | EventMask::PROPERTY_CHANGE
+}
+
+/// Collapse a long or redundant rectangle list to its bounding box.
+fn bound(areas: &mut Vec<Area>) {
+    if areas.len() > MAX_DAMAGE_RECTS {
+        let union = areas.iter().copied().reduce(Area::union);
+        areas.clear();
+        areas.extend(union);
+    }
 }
 
 /// Everything `submit_frame` needs about the frame being presented.
@@ -44,7 +57,22 @@ impl Compositor {
             self.fail(conn, "Present never reported the display clock");
             return;
         }
+        let now = Instant::now();
+        self.end_holds(conn, |_, hold| hold.until <= now);
         self.run_settle(conn);
+        self.step_fades();
+        match self.update_redirection(conn) {
+            // Nothing to compose; damage is repainted in full on return.
+            Ok(true) => {
+                self.dirty = false;
+                return;
+            }
+            Ok(false) => {}
+            Err(err) => {
+                self.fail(conn, &format!("{err:#}"));
+                return;
+            }
+        }
         if !self.dirty {
             return;
         }
@@ -133,7 +161,7 @@ impl Compositor {
             self.geometry_check_needed = false;
         }
 
-        let Some((region, rects)) = self.frame_damage(flip_probe) else {
+        let Some((region, rects)) = self.frame_damage(buffer_idx, flip_probe) else {
             return Ok(());
         };
 
@@ -239,36 +267,54 @@ impl Compositor {
         }
     }
 
-    /// The area to repaint this frame: the accumulated damage in copy mode,
-    /// the full screen for a flip (or a copy-mode probe). `None` means the
-    /// damage was entirely off-screen and no frame is needed.
-    fn frame_damage(&mut self, flip_probe: bool) -> Option<(Area, Vec<Rectangle>)> {
+    /// The area of buffer `target` to repaint: what changed this frame plus
+    /// whatever it missed while other buffers were being painted. `None` means
+    /// the damage was entirely off-screen and no frame is needed.
+    fn frame_damage(&mut self, target: usize, flip_probe: bool) -> Option<(Area, Vec<Rectangle>)> {
         let full = Area::new(0, 0, u32::from(self.width), u32::from(self.height));
-        if self.copy_mode && !flip_probe {
-            match self.take_damage() {
-                FrameDamage::OffScreen => {
-                    self.dirty = false;
-                    None
-                }
-                FrameDamage::Region(area, rects) => Some((area, rects)),
-                FrameDamage::Full => Some((full, vec![full.rectangle()])),
+        let changed: Vec<Area> = match self.take_damage() {
+            FrameDamage::OffScreen => {
+                self.dirty = false;
+                return None;
             }
-        } else {
-            // Page flips replace the entire overlay image, so each flip frame
-            // is composed from the complete desktop. Copy mode instead keeps
-            // a persistent image and updates only old/new damaged extents.
-            self.damage_area = None;
-            self.damage_rects.clear();
-            self.damage_overflow = false;
-            Some((full, vec![full.rectangle()]))
+            FrameDamage::Region(rects) => rects.into_iter().map(Area::from).collect(),
+            FrameDamage::Full => vec![full],
+        };
+        for (index, buffer) in self.buffers.iter_mut().enumerate() {
+            if index != target {
+                buffer.stale.extend_from_slice(&changed);
+                bound(&mut buffer.stale);
+            }
         }
+        let mut areas = std::mem::take(&mut self.buffers[target].stale);
+        // A probe must hand Present a complete frame.
+        if flip_probe {
+            areas = vec![full];
+        } else {
+            areas.extend(changed);
+            bound(&mut areas);
+        }
+        let areas: Vec<Area> = areas
+            .into_iter()
+            .filter_map(|area| area.clamp(self.width, self.height))
+            .collect();
+        let region = areas.iter().copied().reduce(Area::union).unwrap_or(full);
+        let mut rects: Vec<Rectangle> = areas.into_iter().map(Area::rectangle).collect();
+        if rects.is_empty() {
+            rects.push(full.rectangle());
+        }
+        Some((region, rects))
     }
 
     /// Refresh tracked root children from the X server. Geometry queries are
     /// pipelined so a burst of resizes costs one round trip, not one round trip
     /// per window. This closes the gap between queued ConfigureNotify events
     /// and the server's final geometry before the next frame is laid out.
-    fn refresh_top_level_geometry(&mut self, conn: &RustConnection, children: &[Window]) {
+    pub(super) fn refresh_top_level_geometry(
+        &mut self,
+        conn: &RustConnection,
+        children: &[Window],
+    ) {
         let mut pending = Vec::new();
         for &window in children {
             if window == self.overlay || window == self.selection_window {
@@ -298,7 +344,7 @@ impl Compositor {
             let Some(entry) = self.windows.get_mut(&window) else {
                 continue;
             };
-            let old = entry.outer_area();
+            let old = entry.paint_area();
             let resized = entry.w != geometry.width
                 || entry.h != geometry.height
                 || entry.bw != geometry.border_width;
@@ -314,7 +360,7 @@ impl Compositor {
             if resized {
                 release_surface(conn, entry);
             }
-            let new = entry.outer_area();
+            let new = entry.paint_area();
             self.add_damage(old.union(new));
             if resized {
                 self.begin_settle(window);
@@ -411,10 +457,19 @@ impl Compositor {
             if window == self.overlay || window == self.selection_window {
                 continue;
             }
+            let alpha = self
+                .windows
+                .get(&window)
+                .map_or(u16::MAX, |entry| self.window_alpha(window, entry.opacity));
+            if let Some(entry) = self.windows.get(&window) {
+                if entry.shadow && region.intersects(entry.paint_area()) {
+                    self.paint_shadow(conn, buffer_picture, entry.outer_area(), alpha)?;
+                }
+            }
             let Some(entry) = self.windows.get_mut(&window) else {
                 continue;
             };
-            if !region.intersects(entry.outer_area()) {
+            if !region.intersects(entry.paint_area()) {
                 continue;
             }
             if entry.picture.is_none() {
@@ -438,7 +493,12 @@ impl Compositor {
                         u32::from(old_geometry.2) + u32::from(old_geometry.4) * 2,
                         u32::from(old_geometry.3) + u32::from(old_geometry.4) * 2,
                     );
-                    let union = old_area.union(entry.outer_area());
+                    let old_area = if entry.shadow {
+                        with_shadow(old_area)
+                    } else {
+                        old_area
+                    };
+                    let union = old_area.union(entry.paint_area());
                     repair_area = Some(match repair_area {
                         Some(area) => area.union(union),
                         None => union,
@@ -449,20 +509,37 @@ impl Compositor {
             let Some(picture) = entry.picture else {
                 continue;
             };
-            let (width, height) = (entry.surface_width, entry.surface_height);
+            // A held surface can be larger than the window now is.
+            let border = entry.bw.saturating_mul(2);
+            let width = entry.surface_width.min(entry.w.saturating_add(border));
+            let height = entry.surface_height.min(entry.h.saturating_add(border));
             if width == 0 || height == 0 {
                 missing_surface = true;
                 continue;
             }
-            let op = if entry.depth == 32 {
+            let op = if entry.depth == 32 || alpha < u16::MAX {
                 PictOp::OVER
             } else {
                 PictOp::SRC
             };
+            // A translucent window is composited through a constant mask.
+            let mask = if alpha < u16::MAX {
+                let mask = conn.generate_id()?;
+                let color = Color {
+                    red: 0,
+                    green: 0,
+                    blue: 0,
+                    alpha,
+                };
+                conn.render_create_solid_fill(mask, color)?;
+                mask
+            } else {
+                x11rb::NONE
+            };
             conn.render_composite(
                 op,
                 picture,
-                x11rb::NONE,
+                mask,
                 buffer_picture,
                 0,
                 0,
@@ -473,6 +550,9 @@ impl Compositor {
                 width,
                 height,
             )?;
+            if mask != x11rb::NONE {
+                conn.render_free_picture(mask)?;
+            }
         }
         Ok((missing_surface, repair_area))
     }
@@ -603,6 +683,9 @@ impl Compositor {
                     &self.format_depths,
                     self.fallback_format,
                 ) {
+                    let mut entry = entry;
+                    entry.shadow = self.shadows && !entry.override_redirect;
+                    entry.opacity = read_opacity(conn, window, self.opacity_atom);
                     self.windows.insert(window, entry);
                 }
             }

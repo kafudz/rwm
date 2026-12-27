@@ -87,6 +87,10 @@ pub(crate) fn make_entry(
         w: geom.width,
         h: geom.height,
         bw: geom.border_width,
+        held: None,
+        override_redirect: attrs.override_redirect,
+        shadow: false,
+        opacity: u16::MAX,
     })
 }
 
@@ -238,4 +242,5 @@ pub(crate) fn release_surface(conn: &RustConnection, entry: &mut WindowEntry) {
     }
     entry.surface_width = 0;
     entry.surface_height = 0;
+    entry.held = None;
 }

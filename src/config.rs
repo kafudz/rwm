@@ -118,6 +118,10 @@ pub struct Config {
     /// Redirect windows through the built-in compositor and present complete
     /// frames at the vertical blank. Disable to fall back to direct rendering.
     pub compositor: bool,
+    /// Drop shadows around windows (compositor only).
+    pub shadows: bool,
+    /// Fade newly opened windows in (compositor only).
+    pub animations: bool,
     pub show_bar: bool,
     /// Hide tags with no windows in the bar (the selected tag always shows).
     /// Seeds the runtime toggle (`Action::ToggleVacantTags`).
@@ -520,6 +524,8 @@ const ALL_KEYS: [KeyBinding; BASE_KEYS.len() + NUM_TAGS * 4] = build_all_keys();
 pub const DEFAULT_CONFIG: Config = Config {
     border_px: 1,
     compositor: true,
+    shadows: true,
+    animations: true,
     show_bar: true,
     hide_vacant_tags: false,
     top_bar: true,

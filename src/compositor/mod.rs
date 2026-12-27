@@ -229,12 +229,18 @@ impl Area {
     }
 }
 
+impl From<Rectangle> for Area {
+    fn from(r: Rectangle) -> Self {
+        Self::new(r.x.into(), r.y.into(), r.width.into(), r.height.into())
+    }
+}
+
 /// What the accumulated damage means for the next copy-mode frame.
 enum FrameDamage {
     /// Everything that changed is off-screen: nothing to present.
     OffScreen,
     /// Paint and copy exactly these rectangles.
-    Region(Area, Vec<Rectangle>),
+    Region(Vec<Rectangle>),
     /// No damage was recorded (a structural change set `dirty`): repaint all.
     Full,
 }
@@ -288,6 +294,8 @@ struct Buffer {
     /// Serial of the frame currently using this buffer.
     serial: u32,
     in_use: bool,
+    /// Screen areas changed since this buffer was last painted.
+    stale: Vec<Area>,
 }
 
 /// The desktop background, sampled from the root background pixmap.
@@ -320,7 +328,26 @@ struct WindowEntry {
     w: u16,
     h: u16,
     bw: u16,
+    /// Set while the pre-resize surface is still shown, waiting for the
+    /// client to draw at its new size.
+    held: Option<Hold>,
+    override_redirect: bool,
+    /// A drop shadow is drawn around this window.
+    shadow: bool,
+    /// Render alpha requested through `_NET_WM_WINDOW_OPACITY`.
+    opacity: u16,
 }
+
+#[derive(Clone, Copy)]
+struct Hold {
+    until: Instant,
+    /// Sequence number of the damage reset: older DamageNotify events are
+    /// about drawing that happened before the resize.
+    after: u16,
+}
+
+/// Longest the old contents of a resized window stay on screen.
+const RESIZE_HOLD: Duration = Duration::from_millis(100);
 
 impl WindowEntry {
     /// Outer rectangle (border included) in root coordinates.
@@ -347,15 +374,19 @@ impl WindowEntry {
 }
 
 mod damage_track;
+mod effects;
 mod events;
 mod frame;
 mod surface;
+mod unredirect;
 
+use self::effects::{read_opacity, with_shadow};
 use self::surface::*;
 pub use self::surface::{
     forget_contents_on_resize, prepare_existing_window_for_compositor,
     queue_forget_contents_on_resize,
 };
+use self::unredirect::UNREDIRECT_DELAY;
 
 pub struct Compositor {
     root: Window,
@@ -370,6 +401,11 @@ pub struct Compositor {
     /// Present event context selected on the overlay, or `NONE`.
     present_events: u32,
     selection_owned: bool,
+    /// Compositing may be suspended under an opaque fullscreen window.
+    unredirect_allowed: bool,
+    unredirected: bool,
+    /// Since when the screen has been covered, for the unredirect delay.
+    covered_since: Option<Instant>,
     active: bool,
     /// A frame is waiting to be rendered.
     dirty: bool,
@@ -446,6 +482,11 @@ pub struct Compositor {
     format_depths: HashMap<Pictformat, u8>,
     fallback_format: Pictformat,
     cm_atom: Atom,
+    opacity_atom: Atom,
+    shadows: bool,
+    animations: bool,
+    /// Newly mapped windows still fading in, with their start times.
+    fading: HashMap<Window, Instant>,
     root_pixmap_atoms: Vec<Atom>,
 }
 
@@ -532,6 +573,9 @@ impl Compositor {
             redirected: false,
             present_events: x11rb::NONE,
             selection_owned: false,
+            unredirect_allowed: !env_flag("RWM_NO_UNREDIRECT"),
+            unredirected: false,
+            covered_since: None,
             active: false,
             dirty: true,
             sync_needed: true,
@@ -567,6 +611,7 @@ impl Compositor {
                     fence: x11rb::NONE,
                     serial: 0,
                     in_use: false,
+                    stale: Vec::new(),
                 },
                 Buffer {
                     pixmap: x11rb::NONE,
@@ -574,6 +619,7 @@ impl Compositor {
                     fence: x11rb::NONE,
                     serial: 0,
                     in_use: false,
+                    stale: Vec::new(),
                 },
             ],
             root_background: None,
@@ -589,6 +635,10 @@ impl Compositor {
             format_depths,
             fallback_format,
             cm_atom,
+            opacity_atom: x11rb::NONE,
+            shadows: false,
+            animations: false,
+            fading: HashMap::new(),
             root_pixmap_atoms: Vec::new(),
         };
 
@@ -602,6 +652,10 @@ impl Compositor {
     }
 
     fn init(&mut self, conn: &RustConnection) -> Result<()> {
+        self.opacity_atom = conn
+            .intern_atom(false, b"_NET_WM_WINDOW_OPACITY")?
+            .reply()?
+            .atom;
         for name in [b"_XROOTPMAP_ID".as_slice(), b"ESETROOT_PMAP_ID".as_slice()] {
             let atom = conn.intern_atom(false, name)?.reply()?.atom;
             self.root_pixmap_atoms.push(atom);
@@ -753,6 +807,8 @@ impl Compositor {
             }
             buffer.in_use = false;
             buffer.serial = 0;
+            // A new pixmap holds nothing yet.
+            buffer.stale = vec![Area::new(0, 0, self.width.into(), self.height.into())];
 
             let pixmap = conn.generate_id()?;
             conn.create_pixmap(self.depth, pixmap, self.root, self.width, self.height)?
