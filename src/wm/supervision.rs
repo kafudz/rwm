@@ -6,7 +6,12 @@ impl Wm {
     /// Start the built-in compositor when it is enabled and the server
     /// supports it. Failure leaves the normal direct-rendering path intact.
     pub(crate) fn start_compositor(&mut self) {
-        if !self.config.compositor || self.compositor.is_some() {
+        // `RWM_NO_COMPOSITOR=1` runs without it, to tell compositor faults
+        // apart from driver or application ones.
+        if !self.config.compositor
+            || self.compositor.is_some()
+            || std::env::var_os("RWM_NO_COMPOSITOR").is_some()
+        {
             return;
         }
         match Compositor::new(&self.conn, self.root, self.screen_num) {

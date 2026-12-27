@@ -18,6 +18,9 @@ compositing so the window is drawn directly. It resumes as soon as anything
 appears on top. With several monitors this only applies if one window spans all
 of them. Set `RWM_NO_UNREDIRECT=1` to disable it.
 
+To run without the compositor, for example to find out whether a screen fault
+comes from it, set `RWM_NO_COMPOSITOR=1`.
+
 ## Platform
 
 Linux only. rwm uses `pidfd_open` (kernel ≥ 5.3) via `rustix` for

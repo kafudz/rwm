@@ -28,8 +28,9 @@ use x11rb::protocol::xproto::{
 use x11rb::rust_connection::RustConnection;
 
 use crate::clock::{
-    clock_text_parts, CAPS_ICON, CAPS_ICON_SIZE, CLOCK_ICON, CLOCK_ICON_GAP, CLOCK_ICON_SIZE,
-    LAUNCHER_GAP, LAUNCHER_ICON_SIZE, LAUNCHER_LABEL, LAUNCHER_NETWORK_GAP,
+    clock_text_parts, split_date_time, CALENDAR_ICON, CAPS_ICON, CAPS_ICON_SIZE, CLOCK_ICON,
+    CLOCK_ICON_GAP, CLOCK_ICON_SIZE, LAUNCHER_GAP, LAUNCHER_ICON_SIZE, LAUNCHER_LABEL,
+    LAUNCHER_NETWORK_GAP,
 };
 use crate::config::Config;
 use crate::font::{dpi_scale, Canvas, FontSet, TextPlacement};
@@ -570,11 +571,22 @@ impl Bar {
             return None;
         }
         let content_width = match clock_text_parts(text) {
-            Some((tail, _)) => clock_overline_width_scaled(
-                self.workspace_text_width(tail),
-                self.clock_icon_size(),
-                self.clock_icon_gap(),
-            ),
+            Some((tail, _)) => {
+                let width = clock_overline_width_scaled(
+                    self.workspace_text_width(tail),
+                    self.clock_icon_size(),
+                    self.clock_icon_gap(),
+                );
+                match split_date_time(tail).0 {
+                    // Room for the calendar icon before the date.
+                    Some(_) => clock_overline_width_scaled(
+                        width,
+                        self.clock_icon_size(),
+                        self.clock_icon_gap(),
+                    ),
+                    None => width,
+                }
+            }
             None => self.workspace_text_width(text),
         };
         Some(content_width.saturating_add(self.workspace_lrpad()))

@@ -32,6 +32,13 @@ impl Compositor {
         self.dirty = true;
     }
 
+    /// A window moved or changed size. Repaint the whole screen: with partial
+    /// repaints, some drivers left the old borders behind while a window
+    /// shrank, and one full frame per geometry change costs little.
+    pub(super) fn damage_geometry_change(&mut self) {
+        self.damage_everything();
+    }
+
     pub(super) fn damage_everything(&mut self) {
         let full = Area::new(0, 0, u32::from(self.width), u32::from(self.height));
         self.damage_area = Some(full);
@@ -133,10 +140,8 @@ impl Compositor {
             .collect();
         for window in ended {
             if let Some(entry) = self.windows.get_mut(&window) {
-                let old = entry.paint_area();
                 release_surface(conn, entry);
-                let new = entry.paint_area();
-                self.add_damage(old.union(new));
+                self.damage_geometry_change();
             }
             self.damage_window(window);
             self.dirty = true;
@@ -178,11 +183,9 @@ impl Compositor {
             return;
         }
         if let Some(entry) = self.windows.get_mut(&window) {
-            let old = entry.paint_area();
             entry.x = clamp_i16(i64::from(x));
             entry.y = clamp_i16(i64::from(y));
-            let new = entry.paint_area();
-            self.add_damage(old.union(new));
+            self.damage_geometry_change();
         }
         self.geometry_check_needed = true;
         self.dirty = true;
@@ -207,7 +210,6 @@ impl Compositor {
             .find_map(|(&damage, &owner)| (owner == window).then_some(damage));
         if let Some(entry) = self.windows.get_mut(&window) {
             if entry.w != w || entry.h != h || entry.bw != bw {
-                let old = entry.paint_area();
                 entry.w = w;
                 entry.h = h;
                 entry.bw = bw;
@@ -229,8 +231,7 @@ impl Compositor {
                     }
                     None => release_surface(conn, entry),
                 }
-                let new = entry.paint_area();
-                self.add_damage(old.union(new));
+                self.damage_geometry_change();
                 self.begin_settle(window);
             }
         }

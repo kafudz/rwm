@@ -344,7 +344,6 @@ impl Compositor {
             let Some(entry) = self.windows.get_mut(&window) else {
                 continue;
             };
-            let old = entry.paint_area();
             let resized = entry.w != geometry.width
                 || entry.h != geometry.height
                 || entry.bw != geometry.border_width;
@@ -360,8 +359,7 @@ impl Compositor {
             if resized && entry.held.is_none() {
                 release_surface(conn, entry);
             }
-            let new = entry.paint_area();
-            self.add_damage(old.union(new));
+            self.damage_geometry_change();
             if resized {
                 self.begin_settle(window);
             }

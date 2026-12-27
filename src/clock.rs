@@ -17,6 +17,8 @@ use crate::font::dpi_scale;
 use crate::network::status_text;
 
 pub const CLOCK_ICON: &str = "\u{f0150}";
+/// Calendar glyph drawn before the date (nf-md-calendar).
+pub const CALENDAR_ICON: &str = "\u{f00ed}";
 /// Lock glyph shown while Caps Lock is active (nf-fa-lock).
 pub const CAPS_ICON: &str = "\u{f023}";
 
@@ -392,6 +394,15 @@ pub fn clock_text_parts(text: &str) -> Option<(&str, bool)> {
         Some((text, false))
     } else {
         None
+    }
+}
+
+/// Splits the bar line `Sun 27 Dec  09:11` into its date and time. A bare
+/// time has no date part.
+pub fn split_date_time(text: &str) -> (Option<&str>, &str) {
+    match text.split_once("  ") {
+        Some((date, time)) => (Some(date), time),
+        None => (None, text),
     }
 }
 

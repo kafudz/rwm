@@ -835,37 +835,50 @@ impl DrawState<'_> {
                 );
             }
             if let Some((tail, _)) = clock_text_parts(clock_text) {
-                let icon_x = cx.saturating_add(left_pad as i32);
-                if let Some(icon) = CLOCK_ICON.chars().next() {
-                    // Centre the icon's visible pixels on the text's cap-height
-                    // centre. Matching only the baseline made the clock glyph
-                    // look visually low beside the time on some icon fonts.
-                    self.wfont.draw_icon_centered_on_cap(
+                let start = cx.saturating_add(left_pad as i32);
+                let fg = self.config.theme.clock_fg.unwrap_or(c.sel_fg);
+                let (date, time) = split_date_time(tail);
+                // Each part gets its own icon, in the window border colour:
+                // a calendar before the date and a clock before the time.
+                let parts = date
+                    .map(|date| (CALENDAR_ICON, date))
+                    .into_iter()
+                    .chain([(CLOCK_ICON, time)]);
+                let separator = self.bar.clock_font().text_width("  ");
+                let mut pen = start;
+                for (icon, label) in parts {
+                    if let Some(glyph) = icon.chars().next() {
+                        // Centre the icon's visible pixels on the text's
+                        // cap-height centre. Matching only the baseline made
+                        // the glyph look low beside the text on some fonts.
+                        self.wfont.draw_icon_centered_on_cap(
+                            Canvas::new(&mut *self.pixels, width, height),
+                            Rect::new(pen, 0, clock_sz, clock_sz),
+                            glyph,
+                            c.sel_border,
+                        );
+                    }
+                    pen = pen
+                        .saturating_add(clock_sz as i32)
+                        .saturating_add(clock_gap as i32);
+                    let label_width = self.bar.clock_font().text_width(label);
+                    self.bar.clock_font().draw_text(
                         Canvas::new(&mut *self.pixels, width, height),
-                        Rect::new(icon_x, 0, clock_sz, clock_sz),
-                        icon,
-                        self.config.theme.clock_fg.unwrap_or(c.sel_fg),
+                        TextPlacement {
+                            x: pen,
+                            y: 0,
+                            width: label_width.saturating_add(2),
+                            lpad: 0,
+                        },
+                        label,
+                        fg,
                     );
+                    pen = pen
+                        .saturating_add(label_width as i32)
+                        .saturating_add(separator as i32);
                 }
-                let text_x = icon_x
-                    .saturating_add(clock_sz as i32)
-                    .saturating_add(clock_gap as i32);
-                let tail_width = self.bar.clock_font().text_width(tail);
-                clock_overline = Some((
-                    icon_x,
-                    clock_overline_width_scaled(tail_width, clock_sz, clock_gap),
-                ));
-                self.bar.clock_font().draw_text(
-                    Canvas::new(&mut *self.pixels, width, height),
-                    TextPlacement {
-                        x: text_x,
-                        y: 0,
-                        width: tail_width.saturating_add(2),
-                        lpad: 0,
-                    },
-                    tail,
-                    self.config.theme.clock_fg.unwrap_or(c.sel_fg),
-                );
+                let drawn = pen.saturating_sub(separator as i32).saturating_sub(start);
+                clock_overline = Some((start, drawn.max(0) as u32));
             } else {
                 clock_overline = Some((
                     cx.saturating_add(left_pad.min(i32::MAX as u32) as i32),

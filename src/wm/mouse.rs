@@ -3,6 +3,47 @@
 use super::*;
 use crate::util::clamp_u16;
 use x11rb::errors::ConnectionError;
+use x11rb::protocol::xproto::{CreateGCAux, Gravity, Rectangle};
+
+/// The parts of a window that growing from `old` to `new` adds: the strip to
+/// the right and the strip below, without overlap.
+fn grown_area(old: (u32, u32), new: (u32, u32)) -> Vec<Rectangle> {
+    let mut strips = Vec::with_capacity(2);
+    let mut push = |x: u32, y: u32, width: u32, height: u32| {
+        if width > 0 && height > 0 {
+            strips.push(Rectangle {
+                x: x.min(i16::MAX as u32) as i16,
+                y: y.min(i16::MAX as u32) as i16,
+                width: clamp_u16(width as i64),
+                height: clamp_u16(height as i64),
+            });
+        }
+    };
+    push(old.0, 0, new.0.saturating_sub(old.0), new.1);
+    push(0, old.1, old.0.min(new.0), new.1.saturating_sub(old.1));
+    strips
+}
+
+/// Paint the newly added parts of a resized window black.
+///
+/// A client without a window background (mpv and most toolkits) leaves those
+/// parts as they were on screen: the old border and the wallpaper, which pile
+/// up into a trail until the client redraws. Setting a background on the
+/// client would instead make it flash on every resize.
+fn clear_grown_area(conn: &impl Connection, win: Window, old: (u32, u32), new: (u32, u32)) {
+    let strips = grown_area(old, new);
+    if strips.is_empty() {
+        return;
+    }
+    let Ok(gc) = conn.generate_id() else {
+        return;
+    };
+    let values = CreateGCAux::new().foreground(0).graphics_exposures(0);
+    if conn.create_gc(gc, win, &values).is_ok() {
+        conn.poly_fill_rectangle(win, gc, &strips).ok();
+        conn.free_gc(gc).ok();
+    }
+}
 
 /// State shared by the move and resize drags, captured before the grab.
 struct DragSession {
@@ -57,6 +98,17 @@ impl Wm {
         let hints = self.clients[session.key].hints;
         // Keep the real X border for the whole drag.
         let border = self.clients[session.key].border_width;
+        let mut shown = (session.start.w, session.start.h);
+        // A client with ForgetGravity loses all its contents on every resize
+        // and is asked to redraw everything.
+        let forgets = self
+            .conn
+            .get_window_attributes(session.win)
+            .ok()
+            .and_then(|cookie| cookie.reply().ok())
+            .is_some_and(|a| a.bit_gravity == Gravity::BIT_FORGET);
+        // The smallest width and height seen during this drag.
+        let mut floor = shown;
         self.drag_loop(
             &session,
             (session.start.w as i32, session.start.h as i32),
@@ -88,15 +140,24 @@ impl Wm {
                     .get(s.key)
                     .map(|c| (c.geom.w as i32, c.geom.h as i32))
             },
-            |wm, s, desired| {
+            move |wm, s, desired| {
+                let size = (desired.0.max(0) as u32, desired.1.max(0) as u32);
                 wm.conn
                     .configure_window(
                         s.win,
-                        &ConfigureWindowAux::new()
-                            .width(desired.0.max(0) as u32)
-                            .height(desired.1.max(0) as u32),
+                        &ConfigureWindowAux::new().width(size.0).height(size.1),
                     )
                     .ok();
+                // A redirected client that forgets may still be several steps
+                // behind, with stale pixels everywhere beyond the smallest
+                // size. The compositor holds the old image meanwhile.
+                let redirected = wm.compositor.as_ref().is_some_and(|c| c.is_compositing());
+                let drawn = if forgets && redirected { floor } else { shown };
+                // Before the compositor's damage reset below, so that this is
+                // not taken for the client's own redraw.
+                clear_grown_area(&wm.conn, s.win, drawn, size);
+                floor = (floor.0.min(size.0), floor.1.min(size.1));
+                shown = size;
                 if let Some(compositor) = wm.compositor.as_mut() {
                     compositor.resize_window(
                         &wm.conn,
@@ -272,5 +333,33 @@ impl Wm {
         self.send_configure_notify(session.key);
         self.present_compositor();
         let _ = self.conn.flush();
+    }
+}
+
+#[cfg(test)]
+mod grown_area_tests {
+    use super::grown_area;
+
+    fn rects(old: (u32, u32), new: (u32, u32)) -> Vec<(i16, i16, u16, u16)> {
+        grown_area(old, new)
+            .iter()
+            .map(|r| (r.x, r.y, r.width, r.height))
+            .collect()
+    }
+
+    #[test]
+    fn growing_covers_only_the_added_strips() {
+        assert_eq!(
+            rects((100, 80), (130, 90)),
+            [(100, 0, 30, 90), (0, 80, 100, 10)]
+        );
+        assert_eq!(rects((100, 80), (130, 60)), [(100, 0, 30, 60)]);
+        assert_eq!(rects((100, 80), (60, 90)), [(0, 80, 60, 10)]);
+    }
+
+    #[test]
+    fn shrinking_or_unchanged_paints_nothing() {
+        assert!(rects((100, 80), (100, 80)).is_empty());
+        assert!(rects((100, 80), (60, 40)).is_empty());
     }
 }
