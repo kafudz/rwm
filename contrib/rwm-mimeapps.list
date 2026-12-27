@@ -1,0 +1,4 @@
+# Defaults for the rwm session: the first installed entry opens folders.
+# ~/.config/mimeapps.list overrides this.
+[Default Applications]
+inode/directory=folnix.desktop;pcmanfm.desktop;thunar.desktop;org.gnome.Nautilus.desktop;

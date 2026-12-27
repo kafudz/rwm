@@ -29,8 +29,8 @@ use x11rb::rust_connection::RustConnection;
 
 use crate::clock::{
     clock_text_parts, split_date_time, CALENDAR_ICON, CAPS_ICON, CAPS_ICON_SIZE, CLOCK_ICON,
-    CLOCK_ICON_GAP, CLOCK_ICON_SIZE, LAUNCHER_GAP, LAUNCHER_ICON_SIZE, LAUNCHER_LABEL,
-    LAUNCHER_NETWORK_GAP,
+    CLOCK_ICON_GAP, CLOCK_ICON_SIZE, LAUNCHER_GAP, LAUNCHER_ICON, LAUNCHER_NETWORK_GAP,
+    MENU_BUTTON_GAP,
 };
 use crate::config::Config;
 use crate::font::{dpi_scale, Canvas, FontSet, TextPlacement};
@@ -388,13 +388,20 @@ impl Bar {
         self.scaled_px(CLOCK_ICON_GAP)
     }
 
-    /// Width of the "MENU" launcher button: the measured label in the bar
-    /// font (never narrower than the legacy icon cell). Drawing and mouse
-    /// hit-testing both use this width.
-    fn launcher_label_width(&self) -> u32 {
-        self.font
-            .text_width(LAUNCHER_LABEL)
-            .max(self.scaled_px(LAUNCHER_ICON_SIZE))
+    /// Glyph cell of the menu button: the same size as the clock icons.
+    pub(crate) fn menu_icon_span(&self) -> (i32, u32) {
+        let gap = self.scaled_px(MENU_BUTTON_GAP);
+        (gap.min(i32::MAX as u32) as i32, self.clock_icon_size())
+    }
+
+    /// Width the menu button takes at the left edge, gaps included. The
+    /// workspaces start here, and the whole strip is clickable.
+    pub(crate) fn menu_button_width(&self, config: &Config) -> u32 {
+        if !config.theme.show_launcher {
+            return 0;
+        }
+        self.clock_icon_size()
+            .saturating_add(self.scaled_px(MENU_BUTTON_GAP).saturating_mul(2))
     }
 
     pub(crate) fn caps_icon_size(&self) -> u32 {
@@ -436,8 +443,9 @@ impl Bar {
             caps_launcher_gap: self.scaled_px(LAUNCHER_GAP),
             launcher_network_gap: self.scaled_px(LAUNCHER_NETWORK_GAP),
             caps_size,
-            launcher_size: self.launcher_label_width(),
-            launcher_visible: config.theme.show_launcher,
+            launcher_size: 0,
+            // The menu button lives at the left edge.
+            launcher_visible: false,
             tray_width,
             caps_tray_gap: self.scaled_px(config.systray_network_gap),
             tray_launcher_gap: self.scaled_px(LAUNCHER_GAP),
@@ -455,20 +463,6 @@ impl Bar {
     ) -> (i32, u32) {
         self.status_icon_prefix_spans(network_span, status_x, systray_width, config, caps_active)
             .0
-    }
-
-    /// Box `(x, width)` of the launcher button, right of the optional tray and
-    /// left of the first status label. `None` when text rendering is disabled.
-    pub fn launcher_span_for_status(
-        &self,
-        network_span: Option<(i32, u32)>,
-        status_x: i32,
-        systray_width: u32,
-        config: &Config,
-        caps_active: bool,
-    ) -> Option<(i32, u32)> {
-        self.status_icon_prefix_spans(network_span, status_x, systray_width, config, caps_active)
-            .1
     }
 
     /// Width of the right-aligned status-label cluster. Measurements use the

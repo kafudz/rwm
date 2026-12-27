@@ -3,7 +3,12 @@
 use std::env;
 
 use anyhow::Result;
-use rwm::{calendar, children, config::DEFAULT_CONFIG, menu, network, wm::Wm};
+use rwm::{
+    calendar, children,
+    config::{Config, DEFAULT_CONFIG},
+    menu, network,
+    wm::Wm,
+};
 use tracing_subscriber::EnvFilter;
 
 fn main() -> Result<()> {
@@ -41,16 +46,25 @@ fn main() -> Result<()> {
     // Network (with Bluetooth), volume and battery (with brightness and power) each get their own popup.
     if let Some(parsed) = network::parse_cli(&args) {
         let (mode, invocation) = parsed?;
+        rwm::dpi::init();
         return network::run(mode, invocation);
     }
     if !args.is_empty() {
         eprintln!("ignoring unknown rwm arguments: {}", args.join(" "));
     }
 
+    // Before anything is spawned, so that every child inherits it.
+    rwm::session::export_environment();
+
     // Start the shared pidfd-based reaper and register direct children left
     // behind by an in-place restart. Do this before launching anything else.
     children::adopt_inherited_children()?;
 
-    let mut wm = Wm::new(&DEFAULT_CONFIG)?;
+    // Before anything is spawned, so that children see the DPI resource.
+    let config = Config {
+        dpi: rwm::dpi::init(),
+        ..DEFAULT_CONFIG
+    };
+    let mut wm = Wm::new(Box::leak(Box::new(config)))?;
     wm.run()
 }

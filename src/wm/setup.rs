@@ -66,10 +66,11 @@ impl Wm {
             .ungrab_button(ButtonIndex::ANY, self.root, ModMask::ANY)?;
 
         let locks = [0u16, LOCK, MOD2, LOCK | MOD2];
+        let mut grabs = Vec::new();
         for binding in self.config.keys {
             for keycode in self.keymap.codes_for(binding.key) {
                 for &lock in &locks {
-                    self.conn.grab_key(
+                    let cookie = self.conn.grab_key(
                         true,
                         self.root,
                         ModMask::from(binding.mods | lock),
@@ -77,7 +78,20 @@ impl Wm {
                         GrabMode::ASYNC,
                         GrabMode::ASYNC,
                     )?;
+                    grabs.push((binding, lock, cookie));
                 }
+            }
+        }
+        for (binding, lock, cookie) in grabs {
+            // Another program already owns the shortcut: say so, once per
+            // binding, instead of leaving a key that silently does nothing.
+            if cookie.check().is_err() && lock == 0 {
+                tracing::warn!(
+                    mods = binding.mods,
+                    keysym = format_args!("{:#x}", binding.key),
+                    action = ?binding.action,
+                    "key shortcut is already grabbed by another program"
+                );
             }
         }
         self.conn.flush()?;

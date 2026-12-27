@@ -57,7 +57,8 @@ impl Wm {
                     .saturating_add(self.bar.workspace_lrpad())
             });
         let symbol = monitor.layout().symbol();
-        crate::bar::visible_prefix_width(
+        let menu = self.bar.menu_button_width(self.config) as i32;
+        menu + crate::bar::visible_prefix_width(
             self.config.theme.show_tags,
             tag_widths,
             self.config.theme.show_layout,
@@ -67,16 +68,13 @@ impl Wm {
         )
     }
 
-    /// Left edge of the visible right-side control cluster (launcher, network
+    /// Left edge of the visible right-side control cluster (network
     /// labels and external status/modules). Used by centred tray placement so
-    /// a hidden launcher does not let the tray overlap remaining controls.
+    /// the tray does not overlap them.
     pub(crate) fn right_controls_left(&self, mon_idx: usize) -> Option<i32> {
         let mut left = self.status_x(mon_idx)?;
         if let Some((nx, _)) = self.network_span(mon_idx) {
             left = left.min(nx);
-        }
-        if let Some((lx, _)) = self.launcher_span(mon_idx) {
-            left = left.min(lx);
         }
         Some(left)
     }
@@ -350,20 +348,6 @@ impl Wm {
         self.caps_anchor(mon_idx)
     }
 
-    /// Box `(x, width)` of the launcher on monitor `mon_idx`, in the
-    /// right-side control cluster and left of the status labels. Mirrors
-    /// `Bar::draw`; the default Caps/clock/tray group is centred separately.
-    pub fn launcher_span(&self, mon_idx: usize) -> Option<(i32, u32)> {
-        let status_x = self.status_x(mon_idx)?;
-        self.bar.launcher_span_for_status(
-            self.network_span(mon_idx),
-            status_x,
-            self.systray_width_for(mon_idx),
-            self.config,
-            self.caps_lock,
-        )
-    }
-
     /// Shared centre-group geometry for rendering, tray placement and clock
     /// hit-testing. In the default layout Caps Lock, clock and tray are measured
     /// together; the group shifts left when right-side controls encroach, while
@@ -399,11 +383,7 @@ impl Wm {
                 self.caps_lock,
             ))
         };
-        if center_caps {
-            if let Some((launcher_x, _)) = self.launcher_span(mon_idx) {
-                right = right.min(launcher_x);
-            }
-        } else if let Some((caps_x, _)) = legacy_caps {
+        if let Some((caps_x, _)) = legacy_caps {
             right = right.min(caps_x);
         }
 

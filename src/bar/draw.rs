@@ -180,6 +180,9 @@ impl Bar {
         };
 
         let mut x = 0i32;
+        if config.theme.show_launcher {
+            state.draw_menu_button(&mut x);
+        }
         if config.theme.show_tags {
             state.draw_tags(&mut x);
         }
@@ -194,7 +197,7 @@ impl Bar {
             net,
         } = state.draw_network_labels(x, status_x);
         // Without the clock, Caps Lock cannot live in the clock group; the
-        // legacy right-side cluster keeps it visible next to the launcher.
+        // legacy right-side cluster keeps it visible.
         let center_caps = config.caps_lock_centered_with_clock() && config.theme.show_clock;
         let (caps_left, mut right_limit) =
             state.draw_caps_launcher(x, status_x, right_limit, net, center_caps);
@@ -220,7 +223,7 @@ impl Bar {
 
         let (clock_span, dynamic_layout) = state.compute_clock_span(x, right_limit, center_caps);
         let clock_overline = state.draw_clock(x, clock_span, dynamic_layout);
-        state.draw_overlines(x, status_x, net, clock_overline, status_overline);
+        state.draw_overlines(clock_overline, status_overline);
 
         if self.translucent {
             premultiply_frame(state.pixels.as_mut_slice(), config.bar_opacity);
@@ -311,6 +314,19 @@ impl DrawState<'_> {
             h,
             color,
         );
+    }
+
+    fn draw_menu_button(&mut self, x_out: &mut i32) {
+        let (icon_x, icon_w) = self.bar.menu_icon_span();
+        if let Some(glyph) = LAUNCHER_ICON.chars().next() {
+            self.wfont.draw_icon_centered_on_cap(
+                Canvas::new(&mut *self.pixels, self.width, self.height),
+                Rect::new(icon_x, 0, icon_w, icon_w),
+                glyph,
+                self.c.sel_border,
+            );
+        }
+        *x_out += self.bar.menu_button_width(self.config) as i32;
     }
 
     fn draw_tags(&mut self, x_out: &mut i32) {
@@ -660,12 +676,12 @@ impl DrawState<'_> {
         let config = self.config;
         let clock_text = self.clock_text;
         let tray = self.tray;
-        // The launcher remains in the right-side control cluster. Caps Lock is
+        // Caps Lock is
         // drawn here only in legacy layouts; in the default layout its measured
         // cell is supplied by the dynamic Caps/clock/tray centre group.
         let caps_left = {
             let caps_lock = clock_text_parts(clock_text).is_some_and(|(_, caps)| caps);
-            let (caps, launcher) = self
+            let (caps, _) = self
                 .bar
                 .status_icon_prefix_spans(net, status_x, tray, config, caps_lock);
             let (caps_x, caps_sz) = caps;
@@ -680,33 +696,12 @@ impl DrawState<'_> {
                     );
                 }
             }
-            let launcher_x = launcher.map(|(lx, _)| lx);
-            if let Some((launcher_x, launcher_sz)) = launcher {
-                if launcher_x >= x && config.theme.show_launcher {
-                    self.bar.font.draw_text(
-                        Canvas::new(&mut *self.pixels, width, height),
-                        TextPlacement {
-                            x: launcher_x,
-                            y: 0,
-                            width: launcher_sz,
-                            lpad: 0,
-                        },
-                        LAUNCHER_LABEL,
-                        c.norm_fg,
-                    );
-                }
-            }
             // A hidden module contributes no right-side reservation: when
             // Caps is toggled off the launcher (if visible) becomes the
             // boundary, and when the launcher is hidden too the status area
             // remains the only constraint.
-            let right_control_x = if center_caps || !config.theme.show_caps {
-                launcher_x
-            } else {
-                Some(caps_x)
-            };
-            if let Some(right_control_x) = right_control_x {
-                right_limit = right_limit.min(right_control_x.max(0));
+            if !center_caps && config.theme.show_caps {
+                right_limit = right_limit.min(caps_x.max(0));
             }
             (!center_caps && config.theme.show_caps).then_some(caps_x)
         };
@@ -903,26 +898,18 @@ impl DrawState<'_> {
 
     fn draw_overlines(
         &mut self,
-        x: i32,
-        status_x: i32,
-        net: Option<(i32, u32)>,
         clock_overline: Option<(i32, u32)>,
         status_overline: Option<(i32, u32)>,
     ) {
         let width = self.width;
         let height = self.height;
         let c = self.c;
-        let clock_text = self.clock_text;
         let active_popup = self.active_popup;
-        let tray = self.tray;
         let config = self.config;
-        let launcher_overline = {
-            let caps_active = clock_text_parts(clock_text).is_some_and(|(_, caps)| caps);
-            let (_, launcher) =
-                self.bar
-                    .status_icon_prefix_spans(net, status_x, tray, config, caps_active);
-            launcher.filter(|(lx, _)| *lx >= x)
-        };
+        let launcher_overline = config
+            .theme
+            .show_launcher
+            .then(|| self.bar.menu_icon_span());
         let overline = popup_overline_span(
             active_popup,
             clock_overline,

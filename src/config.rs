@@ -24,7 +24,6 @@ pub const BASE_BAR_HEIGHT: u32 = 32;
 
 const GRAY1: u32 = rgb(0x12, 0x13, 0x14);
 const GRAY2: u32 = rgb(0x44, 0x44, 0x44);
-const GRAY3: u32 = rgb(0xbb, 0xbb, 0xbb);
 const GRAY4: u32 = rgb(0xee, 0xee, 0xee);
 const CYAN: u32 = rgb(0x00, 0x55, 0x77);
 
@@ -388,6 +387,11 @@ const BASE_KEYS: &[KeyBinding] = &[
         action: Action::KillClient,
     },
     KeyBinding {
+        mods: MODKEY | CONTROL,
+        key: XK_Q,
+        action: Action::ForceKillClient,
+    },
+    KeyBinding {
         mods: MODKEY,
         key: XK_T,
         action: Action::SetLayout(0),
@@ -572,7 +576,7 @@ pub const DEFAULT_CONFIG: Config = Config {
     workspace_font_size: Some(16.0),
     layout_font: "JetBrainsMono Nerd Font:size=16",
     colors: Colors {
-        norm_fg: GRAY3,
+        norm_fg: GRAY4,
         norm_bg: GRAY1,
         norm_border: GRAY2,
         sel_fg: GRAY4,

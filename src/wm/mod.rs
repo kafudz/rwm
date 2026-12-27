@@ -229,6 +229,8 @@ pub struct Wm {
     /// A root-window click grab is installed while a dismissible popup is
     /// mapped, so a click outside it can close it.
     popup_grab: bool,
+    /// Keycode and time of the latest release, to tell auto-repeat apart.
+    pub(crate) last_key_release: Option<(u8, u32)>,
     /// True while adopting windows that already existed at startup (a
     /// restart): they keep their workspace and position.
     restoring: bool,
@@ -368,6 +370,7 @@ impl Wm {
             active_popup: None,
             deferred_events: VecDeque::new(),
             popup_grab: false,
+            last_key_release: None,
             restoring: false,
             caps_lock,
             hide_vacant_tags: config.hide_vacant_tags,
@@ -705,7 +708,7 @@ impl Wm {
     pub fn execute(&mut self, action: Action) {
         match action {
             Action::Spawn(argv) => self.spawn(argv),
-            Action::Menu(mode) => self.spawn_menu(mode),
+            Action::Menu(mode) => self.spawn_launcher_menu(mode),
             Action::Calendar => self.spawn_calendar(),
             Action::Network => self.spawn_network(),
             Action::Volume => self.spawn_volume(),
@@ -726,6 +729,7 @@ impl Wm {
             Action::Tag(mask) => self.tag(mask),
             Action::ToggleTag(mask) => self.toggle_tag(mask),
             Action::KillClient => self.kill_client(),
+            Action::ForceKillClient => self.force_kill_client(),
             Action::SetLayout(i) => self.set_layout(i),
             Action::NextLayout => self.next_layout(),
             Action::ToggleGaps => self.toggle_gaps(),

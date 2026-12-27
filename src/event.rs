@@ -212,14 +212,21 @@ pub fn dispatch_policy(wm: &mut Wm, event: Event) {
             } else {
                 0
             };
-            let action = wm
-                .config
-                .keys
-                .iter()
-                .find(|b| {
-                    b.mods == mods && (b.key == base || (alternate != 0 && b.key == alternate))
-                })
-                .map(|b| b.action);
+            let action =
+                wm.config
+                    .keys
+                    .iter()
+                    .find(|b| {
+                        b.mods == mods && (b.key == base || (alternate != 0 && b.key == alternate))
+                    })
+                    // With a non-Latin layout active the event's keysym matches
+                    // no binding, but the key itself is still the one grabbed.
+                    .or_else(|| {
+                        wm.config.keys.iter().find(|b| {
+                            b.mods == mods && wm.keymap.codes_for(b.key).contains(&e.detail)
+                        })
+                    })
+                    .map(|b| b.action);
             tracing::debug!(
                 keycode = e.detail,
                 state = format_args!("{state:#x}"),
@@ -227,11 +234,30 @@ pub fn dispatch_policy(wm: &mut Wm, event: Event) {
                 matched = action.is_some(),
                 "key press"
             );
+            // Auto-repeat shows up as a release and a press with one time
+            // stamp. Holding the key must not close window after window, or
+            // open and shut the menu.
+            let repeat = wm.last_key_release == Some((e.detail, e.time));
             if let Some(action) = action {
-                wm.execute(action);
+                use crate::keys::Action;
+                let once = matches!(
+                    action,
+                    Action::KillClient | Action::ForceKillClient | Action::Menu(_)
+                );
+                if !(once && repeat) {
+                    if matches!(action, Action::Menu(_)) {
+                        // The key grab is ours until the key is let go; the
+                        // menu needs the keyboard now.
+                        wm.conn.ungrab_keyboard(e.time).ok();
+                    }
+                    wm.execute(action);
+                }
             }
         }
-        Event::KeyRelease(e) => wm.update_caps_lock_from_event(u16::from(e.state)),
+        Event::KeyRelease(e) => {
+            wm.last_key_release = Some((e.detail, e.time));
+            wm.update_caps_lock_from_event(u16::from(e.state));
+        }
         Event::ButtonPress(e) => {
             if wm.popup_grab_active() && e.event == wm.root {
                 // The popup click grab froze this press. Replay it so the
@@ -418,7 +444,12 @@ fn handle_button(
         // `None` means no visible bar module owns the click. In particular a
         // hidden title must not turn clicks in the free strip into WinTitle.
         let mut region: Option<Click> = None;
-        if wm.config.theme.show_tags {
+        let menu = wm.bar.menu_button_width(wm.config) as i32;
+        if x >= 0 && x < menu {
+            region = Some(Click::Launcher);
+        }
+        cursor += menu;
+        if region.is_none() && wm.config.theme.show_tags {
             for (i, label) in wm.config.tags.iter().enumerate() {
                 // Hidden vacant tags occupy no bar width; the renderer skips
                 // them the same way, so hitboxes stay pixel-exact.
@@ -500,13 +531,6 @@ fn handle_button(
                     Some(StatusIcon::Bluetooth) => Click::Bluetooth,
                     _ => Click::Network,
                 });
-            } else if wm.launcher_span(idx).is_some_and(|(lx, lw)| {
-                // A boolean hit test, not `else if let Some(..)`: the span
-                // exists even when the click is elsewhere, and must not
-                // swallow the clock's calendar click.
-                lx >= left_end && x >= lx && x < lx + lw as i32
-            }) {
-                region = Some(Click::Launcher);
             } else {
                 // Use the exact shared centre-group geometry from the
                 // renderer. Caps Lock, clock and tray are balanced together,

@@ -20,8 +20,10 @@ makedepends=('cargo' 'git' 'rust' 'clang')
 checkdepends=('ttf-dejavu' 'fontconfig')
 
 optdepends=(
-  'xorg-xrdb: rwm-session sets Xft.dpi (96 by default)'
-  'xorg-xrandr: rwm-session sets the X screen DPI'
+  'dbus: lets services such as the file manager open windows'
+  'xdg-utils: open folders and links from applications'
+  'xdg-desktop-portal-gtk: file dialogs for browsers and sandboxed apps'
+  'xorg-xrdb: rwm-session loads ~/.Xresources'
   'xterm: default terminal bound to Mod+Return and Terminal=true applications'
   'vexterm: optional fallback terminal used automatically when xterm is not installed'
   'xorg-xinit: for starting the X server and WM via startx'
@@ -89,6 +91,8 @@ package() {
   # (same setup as startx), otherwise rwm directly.
   install -Dm755 contrib/$_pkgname-session "$pkgdir/usr/bin/$_pkgname-session"
   install -Dm644 contrib/$_pkgname.desktop "$pkgdir/usr/share/xsessions/$_pkgname.desktop"
+  install -Dm644 contrib/$_pkgname-mimeapps.list "$pkgdir/usr/share/applications/$_pkgname-mimeapps.list"
+  install -Dm644 contrib/$_pkgname-portals.conf "$pkgdir/usr/share/xdg-desktop-portal/$_pkgname-portals.conf"
 
   # PAM service for the built-in screen locker (auth via system-auth).
   install -Dm644 contrib/pam.d/$_pkgname "$pkgdir/etc/pam.d/$_pkgname"

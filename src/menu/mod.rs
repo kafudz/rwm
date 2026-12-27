@@ -37,7 +37,7 @@ use x11rb::rust_connection::RustConnection;
 use crate::bar::write_pixels;
 use crate::config::DEFAULT_CONFIG;
 use crate::font::{Canvas, FontSet, TextPlacement};
-use crate::keys::{KeyMap, MenuMode, CLEANMASK, CONTROL, MOD4, SHIFT};
+use crate::keys::{KeyMap, MenuMode, CLEANMASK, CONTROL, MOD4, MODKEY, SHIFT};
 use crate::present;
 use crate::util::Rect;
 
@@ -686,6 +686,7 @@ fn menu_loop(ctx: MenuLoopCtx) -> Result<()> {
     let mut image = None;
     let mut current_height = height;
 
+    let mut last_release = None;
     loop {
         let next_height = desired_height(state.ranked.len(), input_h, row_h, max_height);
         if next_height != current_height {
@@ -718,6 +719,7 @@ fn menu_loop(ctx: MenuLoopCtx) -> Result<()> {
         conn.flush()?;
 
         match conn.wait_for_event()? {
+            Event::KeyRelease(e) => last_release = Some((e.detail, e.time)),
             Event::KeyPress(e) => {
                 let key_state = u16::from(e.state);
                 let clean = key_state & CLEANMASK;
@@ -770,6 +772,13 @@ fn menu_loop(ctx: MenuLoopCtx) -> Result<()> {
                     if handled {
                         continue;
                     }
+                }
+
+                // The keys that open the menu close it too, but not by
+                // auto-repeating while still held from opening it.
+                let repeat = last_release == Some((e.detail, e.time));
+                if !repeat && clean == MODKEY && matches!(sym, 0x0070 | 0x006f) {
+                    break;
                 }
 
                 match sym {

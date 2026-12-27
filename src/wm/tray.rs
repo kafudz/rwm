@@ -27,9 +27,7 @@ impl Wm {
                 let caps_centered =
                     self.config.caps_lock_centered_with_clock() && self.config.theme.show_clock;
                 let tray_controls_left = if caps_centered {
-                    self.launcher_span(idx)
-                        .map(|(x, _)| x)
-                        .or_else(|| self.right_controls_left(idx))
+                    self.right_controls_left(idx)
                 } else if self.config.theme.show_caps {
                     caps.map(|(x, _)| x)
                 } else {
@@ -37,9 +35,6 @@ impl Wm {
                 };
                 (
                     self.status_width(idx),
-                    // In the new centred group, the launcher is the first
-                    // control to the right of the clock/tray. Legacy modes keep
-                    // their Caps-left anchor for compatibility.
                     tray_controls_left,
                     caps.map(|(x, width)| x.saturating_add(width.min(i32::MAX as u32) as i32)),
                     if self.config.systray_after_caps_lock_active() {

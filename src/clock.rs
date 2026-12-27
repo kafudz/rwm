@@ -30,16 +30,15 @@ pub const CAPS_ICON_SIZE: u32 = 16;
 /// is drawn to its right.
 pub const LAUNCHER_NETWORK_GAP: u32 = 15;
 
-/// Application launcher button (nf-md-magnify, a search icon), just right of
-/// the Caps Lock status icon.
-pub const LAUNCHER_ICON: &str = "\u{f0349}";
-/// Text label drawn for the launcher button instead of an icon.
-pub const LAUNCHER_LABEL: &str = "MENU";
+/// Menu button (nf-md-menu) at the left edge of the bar.
+pub const LAUNCHER_ICON: &str = "\u{f035c}";
 /// Minimum layout/hit-test width of the launcher button at 96 DPI.
 pub const LAUNCHER_ICON_SIZE: u32 = 14;
 /// Visible space between the tray and launcher in the default layout; when
 /// the tray is hidden, this is the direct gap between Caps Lock and MENU.
 pub const LAUNCHER_GAP: u32 = 20;
+/// Space on both sides of the menu button at the left edge, at 96 DPI.
+pub const MENU_BUTTON_GAP: u32 = 8;
 
 const TICK_INTERVAL: Duration = Duration::from_secs(1);
 /// Network, audio, Bluetooth and battery icons do not need process-spawning

@@ -158,6 +158,8 @@ pub enum Action {
     Tag(u32),
     ToggleTag(u32),
     KillClient,
+    /// Disconnect the focused client without asking, for a hung application.
+    ForceKillClient,
     /// Index into `Config::layouts`.
     SetLayout(usize),
     NextLayout,

@@ -1,5 +1,6 @@
 use super::*;
-use crate::clock::LAUNCHER_ICON;
+use crate::clock::{LAUNCHER_ICON, MENU_BUTTON_GAP};
+const LAUNCHER_ICON_SIZE: u32 = 14;
 
 #[test]
 fn bar_class_matches_rwm_name() {
@@ -278,17 +279,12 @@ fn clock_text_right_excludes_the_actual_trailing_padding() {
 }
 
 #[test]
-fn launcher_is_a_menu_text_label() {
-    assert_eq!(LAUNCHER_LABEL, "MENU");
-}
-
-#[test]
 fn launcher_sits_right_of_caps_with_balanced_gaps() {
     assert_eq!(LAUNCHER_ICON.chars().count(), 1);
-    assert_eq!(LAUNCHER_ICON, "\u{f0349}");
+    assert_eq!(LAUNCHER_ICON, "\u{f035c}");
     assert_eq!(LAUNCHER_GAP, 20);
     assert_eq!(LAUNCHER_NETWORK_GAP, 15);
-    assert_eq!(LAUNCHER_ICON_SIZE, 14);
+    assert_eq!(MENU_BUTTON_GAP, 8);
     assert_eq!(CAPS_ICON_SIZE, 16);
 
     // Status cluster box at 1700; its first label starts 2 px in. The

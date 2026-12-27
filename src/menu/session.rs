@@ -67,7 +67,7 @@ pub(crate) fn relay_click_to_wm(conn: &RustConnection, window: Window, press: &B
 }
 
 pub(crate) fn grab_keyboard(conn: &RustConnection, window: Window) -> bool {
-    for _ in 0..40 {
+    for _ in 0..120 {
         let status = conn
             .grab_keyboard(
                 false,
@@ -114,7 +114,7 @@ impl<'a> PopupSession<'a> {
         }
 
         let mut pointer_grabbed = false;
-        for _ in 0..40 {
+        for _ in 0..120 {
             let status = conn
                 .grab_pointer(
                     false,

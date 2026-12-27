@@ -42,13 +42,18 @@ Run it from `~/.xinitrc` with `exec rwm`. The display-manager session
 (`contrib/rwm-session`, installed as `rwm-session` by the PKGBUILD)
 runs `~/.xinitrc` when present and falls back to starting `rwm` directly.
 
-The session sets 96 DPI first (needs `xorg-xrdb` and `xorg-xrandr`). Override it
-with `Xft.dpi` in `~/.Xresources`, or with `RWM_DPI`. With `startx`, `rwm-session`
-is not used, so put this in `~/.xinitrc` before `exec rwm`:
+rwm picks the DPI (96, 120, 144 or 192) from the primary monitor's resolution and
+physical size when it starts, and publishes it as `Xft.dpi` for applications. To
+choose it yourself, set `Xft.dpi` in `~/.Xresources` or set `RWM_DPI`.
+
+### Opening folders from a browser
+
+rwm names itself `rwm` in `XDG_CURRENT_DESKTOP` and passes the display to D-Bus
+and systemd services. The package sets a default file manager for folders and
+selects the GTK portal. To choose the file manager yourself:
 
 ```sh
-xrandr --dpi 96
-echo 'Xft.dpi: 96' | xrdb -merge
+xdg-mime default pcmanfm.desktop inode/directory
 ```
 
 ### Arch package from your local tree
@@ -98,7 +103,8 @@ The clock and calendar read the system zone directly (`TZ`,
 All dialogs are built in — the same binary re-invokes itself as a
 short-lived child, so no external menu/dmenu binary is required:
 
-- **Launcher** (`Mod+p`, `Mod+o`, or the MENU button): searchable list of
+- **Launcher** (`Mod+p`, `Mod+o`, or the menu icon left of the tags;
+  the same keys or `Escape` close it): searchable list of
   `.desktop` applications.
 - **Calendar** (click the clock): month grid under the local time/date.
   Makes no network requests.
@@ -116,6 +122,8 @@ configuration is compile-time only. Edit `src/config.rs`, rebuild with
 in place). Keybindings, colours, fonts, rules and layouts all live there,
 as do the external tool program names listed above. `Mod` is `Alt`; `Mod+Return` opens `xterm` when installed, or the optional `vexterm` fallback when only that is available (both are also used for `.desktop` entries with `Terminal=true`), `Mod+p` opens the menu, and
 `Mod+Shift+q` quits.
+`Mod+q` asks the focused window to close; `Mod+Ctrl+q` disconnects one that
+does not respond (unsaved work is lost).
 
 Layouts: `Mod+t` tiling, `Mod+f` floating, `Mod+m` monocle, `Mod+g` tiling with 12 px
 window gaps (press again to go back to plain tiling), `Mod+Space` cycles all four.

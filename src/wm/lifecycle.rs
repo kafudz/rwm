@@ -13,6 +13,14 @@ impl Wm {
         }
     }
 
+    pub fn force_kill_client(&mut self) {
+        let Some(key) = self.focused_client() else {
+            return;
+        };
+        self.conn.kill_client(self.clients[key].window).ok();
+        self.conn.flush().ok();
+    }
+
     // -------------------------------------------------------------- popups
 
     pub fn popup_grab_active(&self) -> bool {

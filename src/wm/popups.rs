@@ -146,37 +146,10 @@ impl Wm {
         }
     }
 
-    /// Launch the built-in menu as a short-lived child process. Reusing the
-    /// current executable avoids depending on an external `dmenu` binary while
-    /// keeping the WM event loop responsive while the menu owns the keyboard.
-    pub fn spawn_menu(&mut self, mode: MenuMode) {
-        let exe = std::env::current_exe().unwrap_or_else(|_| "/proc/self/exe".into());
-        let exe = strip_deleted_suffix(exe);
-        let mode = mode.as_arg().to_owned();
-        let area = self
-            .monitors
-            .get(self.focused_monitor)
-            .map(|mon| mon.full_geometry)
-            .unwrap_or(self.screen_rect);
-        let geometry = format!("{},{},{},{}", area.x, area.y, area.w, area.h);
-        let argv = ["--menu", &mode, "--geometry", &geometry];
-        match Command::new(exe)
-            .args(argv)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            // Keep stderr so menu failures reach the session log instead of
-            // vanishing (the menu child has no tracing subscriber of its own).
-            .stderr(Stdio::inherit())
-            .spawn()
-        {
-            Ok(child) => Self::track_child(child),
-            Err(e) => tracing::error!("failed to open applications menu: {e}"),
-        }
-    }
-
-    /// Open the applications menu from the bar launcher and keep the launcher
-    /// marked with the same top overline used by the other active popup
-    /// controls. A second launcher click toggles this menu closed.
+    /// Open the menu as a child process, from the bar button or a key, and mark
+    /// the button with the active-popup overline. Only one runs at a time; a
+    /// second click closes it. Using the current executable avoids depending on
+    /// an external `dmenu` binary.
     pub fn spawn_launcher_menu(&mut self, mode: MenuMode) {
         let menu_is_running = if let Some((kind, child)) = self.popup_child.as_mut() {
             if *kind == PopupKind::Menu {
@@ -213,8 +186,8 @@ impl Wm {
             .unwrap_or(self.screen_rect);
         let geometry = format!("{},{},{},{}", area.x, area.y, area.w, area.h);
         // The bar launcher opens the application menu at the top-centre of
-        // the focused monitor, rather than anchoring the popup to the MENU
-        // label. `menu_rect` uses the monitor geometry to centre it and keeps
+        // the focused monitor, rather than anchoring the popup to the menu
+        // button. `menu_rect` uses the monitor geometry to centre it and keeps
         // the existing top margin. Keyboard-invoked menus use the same layout.
         let mut command = Command::new(exe);
         command.args(["--menu", &mode, "--geometry", &geometry]);

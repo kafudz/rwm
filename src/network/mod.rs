@@ -136,12 +136,12 @@ const SLIDER_HANDLE_HEIGHT: u32 = 11;
 
 #[inline]
 fn ui_px(base: u32) -> u32 {
-    scale_px(base, DEFAULT_CONFIG.dpi)
+    scale_px(base, crate::dpi::current())
 }
 
 #[inline]
 fn ui_font_px(base: f32) -> f32 {
-    scale_font_px(base, DEFAULT_CONFIG.dpi)
+    scale_font_px(base, crate::dpi::current())
 }
 
 pub const ICON_WIFI: &str = "\u{f05a9}";
