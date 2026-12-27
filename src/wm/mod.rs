@@ -61,12 +61,6 @@ const fn opaque_border(color: u32) -> u32 {
     color | 0xff00_0000
 }
 
-/// Whether a ConfigureWindow request changes the window's backing-surface
-/// geometry. Position-only moves do not require resetting bit gravity.
-fn client_geometry_requires_forget(old: Rect, old_border: u16, new: Rect, new_border: u16) -> bool {
-    old.w != new.w || old.h != new.h || old_border != new_border
-}
-
 /// Maximum frequency for mouse-driven X11 geometry updates. A 60 Hz cap is a
 /// good default for ordinary displays; higher polling-rate mice still get
 /// their newest queued position, but do not force hundreds of configure/flush

@@ -52,19 +52,6 @@ pub(crate) fn make_entry(
         return None;
     }
 
-    // Set this before reading or naming the backing pixmap. The WM's startup
-    // scan runs before its compositor is constructed, so not every managed
-    // window has necessarily gone through Wm::manage() with the compositor
-    // active. Doing it here also covers override-redirect top-levels discovered
-    // by the compositor itself.
-    if let Err(error) = forget_contents_on_resize(conn, window) {
-        tracing::debug!(
-            window = window,
-            error = %error,
-            "could not set Forget bit gravity for composited window"
-        );
-    }
-
     let geom = conn.get_geometry(window).ok()?.reply().ok()?;
     let format = visual_formats
         .get(&attrs.visual)
@@ -174,63 +161,6 @@ pub(crate) fn interior_size_from_pixmap(width: u16, height: u16, border_width: u
         width.saturating_sub(border).max(1),
         height.saturating_sub(border).max(1),
     )
-}
-
-/// Stop the server carrying a window's old pixels (border strips included)
-/// into its resized backing pixmap. With `BitForget` nothing is retained and
-/// the client has to repaint the whole window, which the settle repaints ask
-/// for explicitly.
-pub fn forget_contents_on_resize(conn: &RustConnection, window: Window) -> Result<()> {
-    conn.change_window_attributes(
-        window,
-        &ChangeWindowAttributesAux::new().bit_gravity(Gravity::BIT_FORGET),
-    )?
-    .check()?;
-    Ok(())
-}
-
-/// Queue Forget bit gravity before a WM-owned ConfigureWindow resize without
-/// synchronously waiting for an X11 round trip. Requests on this connection
-/// are processed in order, so the following ConfigureWindow sees the updated
-/// attribute. This variant is used by interactive resize paths, which may run
-/// at display refresh rate.
-pub fn queue_forget_contents_on_resize(conn: &RustConnection, window: Window) -> Result<()> {
-    conn.change_window_attributes(
-        window,
-        &ChangeWindowAttributesAux::new().bit_gravity(Gravity::BIT_FORGET),
-    )?;
-    Ok(())
-}
-
-/// Prepare a window that was already managed before the compositor started.
-///
-/// `Wm::new()` scans existing windows before `start_compositor()`, so those
-/// windows miss the normal manage-time BitForget setup. Set the gravity now
-/// and request a full repaint to erase border strips that may already have
-/// been copied into the client's current backing pixmap.
-pub fn prepare_existing_window_for_compositor(conn: &RustConnection, window: Window) -> Result<()> {
-    forget_contents_on_resize(conn, window)?;
-
-    let geometry = conn.get_geometry(window)?.reply()?;
-    if geometry.width == 0 || geometry.height == 0 {
-        return Ok(());
-    }
-
-    // Request a server-generated Expose for the window's current area.
-    // A synthetic SendEvent Expose is ignored by some toolkits; a
-    // ClearArea with exposures=true makes the server generate a real
-    // Expose, so clients with child windows (tabs, side panes) repaint
-    // them too.
-    let _ = x11rb::protocol::xproto::clear_area(
-        conn,
-        true,
-        window,
-        0,
-        0,
-        geometry.width,
-        geometry.height,
-    );
-    Ok(())
 }
 
 pub(crate) fn release_surface(conn: &RustConnection, entry: &mut WindowEntry) {

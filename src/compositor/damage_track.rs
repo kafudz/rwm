@@ -103,6 +103,26 @@ impl Compositor {
         self.active && self.windows.values().any(|entry| entry.held.is_some())
     }
 
+    /// The client drew in a held window: show it once the drawing pauses.
+    pub(super) fn note_redraw(&mut self, window: Window, sequence: u16) {
+        let Some(hold) = self
+            .windows
+            .get_mut(&window)
+            .and_then(|entry| entry.held.as_mut())
+        else {
+            return;
+        };
+        if (sequence.wrapping_sub(hold.after) as i16) < 0 {
+            return;
+        }
+        let now = Instant::now();
+        if !hold.drawn {
+            hold.drawn = true;
+            hold.deadline = hold.deadline.min(now + REDRAW_LIMIT);
+        }
+        hold.until = hold.deadline.min(now + REDRAW_QUIET);
+    }
+
     /// Switch to the new surface of every held window matching `done`.
     pub(super) fn end_holds(&mut self, conn: &RustConnection, done: impl Fn(Window, Hold) -> bool) {
         let ended: Vec<Window> = self
@@ -113,7 +133,10 @@ impl Compositor {
             .collect();
         for window in ended {
             if let Some(entry) = self.windows.get_mut(&window) {
+                let old = entry.paint_area();
                 release_surface(conn, entry);
+                let new = entry.paint_area();
+                self.add_damage(old.union(new));
             }
             self.damage_window(window);
             self.dirty = true;
@@ -196,8 +219,11 @@ impl Compositor {
                     .and_then(|damage| conn.damage_subtract(damage, x11rb::NONE, x11rb::NONE).ok());
                 match reset {
                     Some(cookie) => {
+                        let deadline = Instant::now() + RESIZE_HOLD;
                         entry.held = Some(Hold {
-                            until: Instant::now() + RESIZE_HOLD,
+                            until: deadline,
+                            deadline,
+                            drawn: false,
                             after: cookie.sequence_number() as u16,
                         });
                     }
@@ -304,20 +330,6 @@ impl Compositor {
                 if entry.held.is_none() {
                     release_surface(conn, entry);
                 }
-            }
-            // Re-arm Forget bit gravity: a toolkit may have reset it since
-            // manage/prepare, and retained texels (a shifted old border
-            // strip) are exactly what later resizes in this drag would
-            // carry into the new backing pixmap. The client repaints its
-            // new size from the normal ConfigureNotify/Expose path; no
-            // ClearArea is issued, so nothing flashes the window's
-            // background colour while that repaint is in flight.
-            if let Err(error) = forget_contents_on_resize(conn, window) {
-                tracing::debug!(
-                    window = window,
-                    error = %error,
-                    "could not restore Forget bit gravity during resize settle"
-                );
             }
             self.damage_window(window);
             self.dirty = true;

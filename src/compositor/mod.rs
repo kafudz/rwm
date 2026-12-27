@@ -59,8 +59,8 @@ use x11rb::protocol::sync::{self, ConnectionExt as SyncConnectionExt, Fence};
 use x11rb::protocol::xfixes::{ConnectionExt as XfixesConnectionExt, Region};
 use x11rb::protocol::xproto::{
     Atom, AtomEnum, ChangeWindowAttributesAux, ClipOrdering, ConnectionExt as XprotoConnectionExt,
-    CreateWindowAux, EventMask, Gravity, ImageFormat, MapState, Pixmap, Rectangle, Visualid,
-    Window, WindowClass,
+    CreateWindowAux, EventMask, ImageFormat, MapState, Pixmap, Rectangle, Visualid, Window,
+    WindowClass,
 };
 use x11rb::protocol::Event;
 use x11rb::rust_connection::RustConnection;
@@ -340,25 +340,44 @@ struct WindowEntry {
 
 #[derive(Clone, Copy)]
 struct Hold {
+    /// When the new surface is shown, unless further drawing postpones it.
     until: Instant,
+    /// Latest moment the old surface may still be shown.
+    deadline: Instant,
+    /// The client has drawn at least once since the resize.
+    drawn: bool,
     /// Sequence number of the damage reset: older DamageNotify events are
     /// about drawing that happened before the resize.
     after: u16,
 }
 
-/// Longest the old contents of a resized window stay on screen.
-const RESIZE_HOLD: Duration = Duration::from_millis(100);
+/// Longest a resized window that draws nothing keeps its old contents.
+const RESIZE_HOLD: Duration = Duration::from_millis(300);
+/// A redraw is complete once the client has been quiet this long.
+const REDRAW_QUIET: Duration = Duration::from_millis(8);
+/// Longest wait for that quiet after the first draw, so that a window which
+/// draws continuously (video, a busy terminal) is not frozen.
+const REDRAW_LIMIT: Duration = Duration::from_millis(40);
 
 impl WindowEntry {
     /// Outer rectangle (border included) in root coordinates.
     fn outer_area(&self) -> Area {
-        let border = u32::from(self.bw) * 2;
-        Area::new(
-            i32::from(self.x),
-            i32::from(self.y),
-            u32::from(self.w) + border,
-            u32::from(self.h) + border,
-        )
+        let (width, height) = self.shown_size();
+        Area::new(i32::from(self.x), i32::from(self.y), width, height)
+    }
+
+    /// Size on screen, border included. A held window keeps its whole old
+    /// image, so that its borders do not vanish while the client redraws.
+    fn shown_size(&self) -> (u32, u32) {
+        if self.held.is_some() {
+            (
+                u32::from(self.surface_width),
+                u32::from(self.surface_height),
+            )
+        } else {
+            let border = u32::from(self.bw) * 2;
+            (u32::from(self.w) + border, u32::from(self.h) + border)
+        }
     }
 
     /// True when the whole outer rectangle lies outside the screen. Damage
@@ -382,10 +401,6 @@ mod unredirect;
 
 use self::effects::{read_opacity, with_shadow};
 use self::surface::*;
-pub use self::surface::{
-    forget_contents_on_resize, prepare_existing_window_for_compositor,
-    queue_forget_contents_on_resize,
-};
 use self::unredirect::UNREDIRECT_DELAY;
 
 pub struct Compositor {

@@ -179,43 +179,6 @@ impl Wm {
 
         self.clients[key].border_width = self.config.border_px;
 
-        // `Wm::new()` manages existing windows before starting the compositor.
-        // Use the configuration rather than `compositor.is_active()` here so
-        // newly managed startup/restored clients get Forget gravity before the
-        // border-width request can trigger a backing-pixmap resize.
-        if self.config.compositor {
-            if let Err(err) = crate::compositor::forget_contents_on_resize(&self.conn, window) {
-                tracing::debug!(
-                    window = window,
-                    error = %err,
-                    "could not set Forget bit gravity while managing client"
-                );
-            }
-            // Give every managed window a black background. The protocol
-            // cannot report whether a window already has one (the
-            // GetWindowAttributes reply carries the backing-store pixel,
-            // not the background), so this cannot be conditional. Without
-            // a background, the areas a resize exposes keep whatever
-            // texels the reallocating pixmap reuses — including the old
-            // border — while the compositor samples the pixmap before the
-            // client repaints, which showed as border-colour lines
-            // trailing inside the window during fast resizes. Clients
-            // repaint exposed areas on Expose (the resize settle repaints
-            // ask for exactly that), so the fill only covers the brief
-            // pre-repaint window; a client that sets its own background
-            // after being mapped overrides this again.
-            if let Err(err) = self.conn.change_window_attributes(
-                window,
-                &ChangeWindowAttributesAux::new().background_pixel(0),
-            ) {
-                tracing::debug!(
-                    window = window,
-                    error = %err,
-                    "could not set background pixel while managing client"
-                );
-            }
-        }
-
         if let Err(err) = self.conn.configure_window(
             window,
             &ConfigureWindowAux::new().border_width(self.config.border_px as u32),

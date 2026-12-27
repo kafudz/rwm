@@ -77,23 +77,6 @@ impl Wm {
         self.arrange(idx);
     }
 
-    /// Re-arm Forget bit gravity immediately before a WM-owned size/border
-    /// change. Some toolkits change bit-gravity after the window is managed;
-    /// setting it only in `manage()` is therefore not sufficient to prevent
-    /// the X server from retaining stale pixels during a later resize.
-    pub(crate) fn prepare_client_resize(&self, window: Window) {
-        if !self.config.compositor {
-            return;
-        }
-        if let Err(error) = crate::compositor::queue_forget_contents_on_resize(&self.conn, window) {
-            tracing::debug!(
-                window = window,
-                error = %error,
-                "could not queue Forget bit gravity before client resize"
-            );
-        }
-    }
-
     /// Show or hide the scratchpad terminal, spawning it on first use.
     /// Visibility is plain tag membership: hidden means `tags == 0`, which
     /// `show_hide` parks off-screen like a window on another tag, and shown
@@ -164,9 +147,6 @@ impl Wm {
             geom.x = (area.x + (area.w as i32 - geom.w as i32) / 2).max(area.x);
             geom.y = (area.y + (area.h as i32 - geom.h as i32) / 2).max(area.y);
 
-            if client_geometry_requires_forget(old_geom, bw, geom, bw) {
-                self.prepare_client_resize(window);
-            }
             if let Some(client) = self.clients.get_mut(key) {
                 client.is_floating = true;
                 client.geom = geom;
@@ -210,9 +190,6 @@ impl Wm {
         };
         let old = (client.geom, client.is_floating, client.border_width);
         if enabled {
-            if client_geometry_requires_forget(old.0, old.2, area, 0) {
-                self.prepare_client_resize(window);
-            }
             self.write_net_wm_state(window, &[self.atoms.net_wm_state_fullscreen]);
             {
                 let client = &mut self.clients[key];
@@ -245,9 +222,6 @@ impl Wm {
         let restore = self.clients[key].restore_geom.take().unwrap_or(old.0);
         let floating = self.clients[key].restore_floating;
         let border = self.clients[key].restore_border;
-        if client_geometry_requires_forget(old.0, old.2, restore, border) {
-            self.prepare_client_resize(window);
-        }
         {
             let client = &mut self.clients[key];
             client.is_fullscreen = false;

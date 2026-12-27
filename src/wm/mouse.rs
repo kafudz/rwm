@@ -55,9 +55,7 @@ impl Wm {
             return;
         };
         let hints = self.clients[session.key].hints;
-        // Keep the real X border for the whole drag. BitForget gravity is
-        // re-armed before every size change, so the server never retains
-        // the old backing pixmap (border included) in the resized one.
+        // Keep the real X border for the whole drag.
         let border = self.clients[session.key].border_width;
         self.drag_loop(
             &session,
@@ -91,7 +89,6 @@ impl Wm {
                     .map(|c| (c.geom.w as i32, c.geom.h as i32))
             },
             |wm, s, desired| {
-                wm.prepare_client_resize(s.win);
                 wm.conn
                     .configure_window(
                         s.win,

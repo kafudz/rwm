@@ -568,7 +568,7 @@ fn resize_keeps_old_contents_until_the_client_redraws() {
 fn a_client_that_never_redraws_is_not_held_forever() {
     let (conn, mut comp, client, window, _) = resized_before_redraw(true);
     pump(&conn, &mut comp);
-    spin(&conn, &mut comp, Duration::from_millis(200));
+    spin(&conn, &mut comp, RESIZE_HOLD * 2);
     assert_eq!(pixel(&conn, comp.root, 250, 250), BACKGROUND);
     comp.shutdown(&conn);
     client.destroy_window(window).unwrap();
@@ -742,4 +742,71 @@ fn flip_mode_repaints_only_what_changed() {
         );
     }
     comp.shutdown(&conn);
+}
+
+#[test]
+#[ignore = "needs an X server"]
+fn resizing_window_does_not_blink() {
+    const BORDER: u32 = 0x0000ff;
+    let (conn, mut comp) = fixture();
+    let (client, _) = x11rb::connect(None).unwrap();
+    let root = comp.root;
+    watch_root(&conn, root);
+    let window = client.generate_id().unwrap();
+    // No background, like most toolkit windows.
+    client
+        .create_window(
+            x11rb::COPY_DEPTH_FROM_PARENT,
+            window,
+            root,
+            0,
+            0,
+            200,
+            200,
+            4,
+            WindowClass::INPUT_OUTPUT,
+            x11rb::COPY_FROM_PARENT,
+            &CreateWindowAux::new().border_pixel(BORDER),
+        )
+        .unwrap();
+    client.map_window(window).unwrap();
+    client.get_input_focus().unwrap().reply().unwrap();
+    let paint = |color: u32, size: u16| {
+        let gc = client.generate_id().unwrap();
+        let aux = x11rb::protocol::xproto::CreateGCAux::new().foreground(color);
+        client.create_gc(gc, window, &aux).unwrap();
+        draw(&client, window, gc, size, size);
+        client.free_gc(gc).unwrap();
+    };
+    comp.sync_needed = true;
+    comp.damage_everything();
+    pump(&conn, &mut comp);
+    paint(CONTENT, 200);
+    pump(&conn, &mut comp);
+
+    let aux = x11rb::protocol::xproto::ConfigureWindowAux::new()
+        .width(300)
+        .height(300);
+    conn.configure_window(window, &aux).unwrap();
+    comp.resize_window(&conn, window, 300, 300, 4);
+
+    // A slow client: the old image stays whole, border included.
+    spin(&conn, &mut comp, RESIZE_HOLD / 2);
+    assert_eq!(pixel(&conn, root, 206, 50), BORDER, "border vanished");
+    assert_eq!(pixel(&conn, root, 50, 50), CONTENT);
+
+    // It clears first and draws the content a moment later.
+    paint(BACKGROUND, 300);
+    spin(&conn, &mut comp, REDRAW_QUIET / 4);
+    assert_eq!(
+        pixel(&conn, root, 50, 50),
+        CONTENT,
+        "half-drawn frame shown"
+    );
+    paint(CONTENT, 300);
+    spin(&conn, &mut comp, REDRAW_LIMIT * 2);
+    assert_eq!(pixel(&conn, root, 250, 250), CONTENT, "new size not shown");
+    assert_eq!(pixel(&conn, root, 306, 50), BORDER, "new border missing");
+    comp.shutdown(&conn);
+    client.destroy_window(window).unwrap();
 }

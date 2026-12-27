@@ -357,7 +357,7 @@ impl Compositor {
             entry.w = geometry.width;
             entry.h = geometry.height;
             entry.bw = geometry.border_width;
-            if resized {
+            if resized && entry.held.is_none() {
                 release_surface(conn, entry);
             }
             let new = entry.paint_area();
@@ -509,10 +509,9 @@ impl Compositor {
             let Some(picture) = entry.picture else {
                 continue;
             };
-            // A held surface can be larger than the window now is.
-            let border = entry.bw.saturating_mul(2);
-            let width = entry.surface_width.min(entry.w.saturating_add(border));
-            let height = entry.surface_height.min(entry.h.saturating_add(border));
+            let (shown_width, shown_height) = entry.shown_size();
+            let width = u32::from(entry.surface_width).min(shown_width) as u16;
+            let height = u32::from(entry.surface_height).min(shown_height) as u16;
             if width == 0 || height == 0 {
                 missing_surface = true;
                 continue;

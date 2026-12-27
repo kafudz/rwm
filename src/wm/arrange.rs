@@ -63,11 +63,6 @@ impl Wm {
             if old_geom == rect && old_border == border_px {
                 continue;
             }
-            let size_or_border_changed =
-                client_geometry_requires_forget(old_geom, old_border, rect, border_px);
-            if size_or_border_changed {
-                self.prepare_client_resize(window);
-            }
             self.conn
                 .configure_window(
                     window,
@@ -105,9 +100,6 @@ impl Wm {
             let (window, old_geom, old_border) = (client.window, client.geom, client.border_width);
             if old_geom == area && old_border == 0 {
                 continue;
-            }
-            if client_geometry_requires_forget(old_geom, old_border, area, 0) {
-                self.prepare_client_resize(window);
             }
             self.conn
                 .configure_window(

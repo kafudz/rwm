@@ -12,22 +12,6 @@ impl Wm {
         match Compositor::new(&self.conn, self.root, self.screen_num) {
             Ok(mut compositor) => {
                 compositor.set_effects(self.config.shadows, self.config.animations);
-                // Existing windows were scanned before the compositor started.
-                // Their default NorthWest bit gravity could have copied old
-                // border pixels into their current backing pixmaps on earlier
-                // resizes. Re-arm BitForget and request a complete repaint for
-                // each one before the first composited frame is submitted.
-                for window in self.clients.iter().map(|(_, client)| client.window) {
-                    if let Err(error) = crate::compositor::prepare_existing_window_for_compositor(
-                        &self.conn, window,
-                    ) {
-                        tracing::debug!(
-                            window = window,
-                            error = %error,
-                            "could not prepare existing client for compositing"
-                        );
-                    }
-                }
 
                 crate::present::set_compositor_active(true);
                 self.compositor = Some(compositor);

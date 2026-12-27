@@ -11,8 +11,8 @@ fn compositor_backoff_doubles_and_is_capped() {
 }
 
 use super::{
-    client_geometry_requires_forget, mouse_frame_interval, next_layout_kind, normalize_rects,
-    opaque_border, strip_deleted_suffix, toggle_gap_layout,
+    mouse_frame_interval, next_layout_kind, normalize_rects, opaque_border, strip_deleted_suffix,
+    toggle_gap_layout,
 };
 use crate::layout::LayoutKind;
 use crate::util::Rect;
@@ -78,24 +78,6 @@ fn doubled_centre_includes_border() {
     let client = super::Client::test(1, super::Rect::new(10, 20, 100, 50));
     // Outer size 102x52 with the default 1px border.
     assert_eq!(super::doubled_centre(&client), (2 * 10 + 102, 2 * 20 + 52));
-}
-
-#[test]
-fn bit_gravity_is_rearmed_for_size_or_border_changes_not_moves() {
-    let old = Rect::new(10, 20, 640, 480);
-    assert!(!client_geometry_requires_forget(
-        old,
-        1,
-        Rect::new(30, 40, 640, 480),
-        1,
-    ));
-    assert!(client_geometry_requires_forget(
-        old,
-        1,
-        Rect::new(10, 20, 800, 480),
-        1,
-    ));
-    assert!(client_geometry_requires_forget(old, 1, old, 0));
 }
 
 #[test]

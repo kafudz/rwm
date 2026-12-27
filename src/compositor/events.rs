@@ -55,9 +55,7 @@ impl Compositor {
                 if self.damage_index.contains_key(&e.damage) {
                     // The client has drawn since its window was resized.
                     if let Some(&drawn) = self.damage_index.get(&e.damage) {
-                        self.end_holds(conn, |window, hold| {
-                            window == drawn && e.sequence.wrapping_sub(hold.after) as i16 >= 0
-                        });
+                        self.note_redraw(drawn, e.sequence);
                     }
                     // Windows parked off-screen must not force a full render
                     // every refresh. Their damage still has to be subtracted
@@ -196,7 +194,10 @@ impl Compositor {
                     entry.h = e.height;
                     entry.bw = e.border_width;
                     if resized {
-                        release_surface(conn, entry);
+                        // A held image stays until the client has redrawn.
+                        if entry.held.is_none() {
+                            release_surface(conn, entry);
+                        }
                         settle = true;
                     }
                 }
