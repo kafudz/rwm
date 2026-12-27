@@ -14,6 +14,8 @@ depends=('glibc' 'gcc-libs' 'pam')
 makedepends=('cargo' 'clang')
 checkdepends=('ttf-dejavu' 'fontconfig')
 optdepends=(
+  'xorg-xrdb: rwm-session sets Xft.dpi (96 by default)'
+  'xorg-xrandr: rwm-session sets the X screen DPI'
   'xterm: default terminal bound to Mod+Return and Terminal=true applications'
   'vexterm: optional fallback terminal used automatically when xterm is not installed'
   'xorg-xinit: for starting the X server and WM via startx'

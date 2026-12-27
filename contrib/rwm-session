@@ -5,6 +5,21 @@
 # `startx` does. Run it when present so the session gets the same environment,
 # support daemons and crash-restart loop; otherwise start rwm directly.
 # A non-executable ~/.xinitrc is run with sh, mirroring xinit's own fallback.
+
+# Use 96 DPI, as other desktop sessions do, instead of whatever the monitor
+# reports. Toolkits read Xft.dpi; xrandr sets the X screen size to match.
+# A value in ~/.Xresources wins over this default, and RWM_DPI changes it.
+dpi=${RWM_DPI:-96}
+if command -v xrandr >/dev/null 2>&1; then
+    xrandr --dpi "$dpi" || :
+fi
+if command -v xrdb >/dev/null 2>&1; then
+    printf 'Xft.dpi: %s\n' "$dpi" | xrdb -merge || :
+    if [ -n "${HOME:-}" ] && [ -f "$HOME/.Xresources" ]; then
+        xrdb -merge "$HOME/.Xresources" || :
+    fi
+fi
+
 if [ -n "${HOME:-}" ] && [ -f "$HOME/.xinitrc" ]; then
     if [ -x "$HOME/.xinitrc" ]; then
         exec "$HOME/.xinitrc"

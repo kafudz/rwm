@@ -42,6 +42,15 @@ Run it from `~/.xinitrc` with `exec rwm`. The display-manager session
 (`contrib/rwm-session`, installed as `rwm-session` by the PKGBUILD)
 runs `~/.xinitrc` when present and falls back to starting `rwm` directly.
 
+The session sets 96 DPI first (needs `xorg-xrdb` and `xorg-xrandr`). Override it
+with `Xft.dpi` in `~/.Xresources`, or with `RWM_DPI`. With `startx`, `rwm-session`
+is not used, so put this in `~/.xinitrc` before `exec rwm`:
+
+```sh
+xrandr --dpi 96
+echo 'Xft.dpi: 96' | xrdb -merge
+```
+
 ### Arch package from your local tree
 
 ```sh
