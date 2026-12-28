@@ -61,10 +61,16 @@ while [ "$i" -lt "$ROUNDS" ]; do
         xrandr --delmonitor L
         xrandr --delmonitor R
         ;;
-    1) # shrink the screen and restore it, as an output change would
-        xrandr --output screen --off --fb 1280x720 || fail "could not resize the screen"
-        sleep 0.2
-        xrandr --output screen --mode 1920x1080 --fb 1920x1080 || fail "could not restore the screen"
+    1) # shrink the screen and restore it, as an output change would.
+       # Xvfb's root pixmap is fixed at the startup size and its only mode
+       # is 1280x1024, so --off/--mode 1920x1080 cannot be restored there;
+       # a combined mode+fb change is a harmless no-op on Xvfb and a real
+       # output resize on hardware.
+        if xrandr --output screen --mode 1280x1024 --fb 1280x1024 >/dev/null 2>&1; then
+            sleep 0.2
+            drag 1
+            xrandr --output screen --mode 1280x1024 --fb 1920x1080 >/dev/null 2>&1 || fail "could not restore the screen"
+        fi
         ;;
     esac
     sleep 0.2

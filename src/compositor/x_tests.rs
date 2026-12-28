@@ -574,6 +574,179 @@ fn a_client_that_never_redraws_is_not_held_forever() {
     client.destroy_window(window).unwrap();
 }
 
+/// Nested child windows (browser tabs, file-manager side panes) must not
+/// leave ghosts when they are mapped, unmapped or resized inside an
+/// unchanged — or resized — top-level, and destroying the top-level with a
+/// frame pending must not wedge the compositor.
+#[test]
+#[ignore = "needs an X server"]
+fn nested_child_changes_do_not_leave_ghosts() {
+    const CHILD: u32 = 0x00_00_80;
+    for copy_mode in [true, false] {
+        let (conn, mut comp) = fixture();
+        let (client, _) = x11rb::connect(None).unwrap();
+        let root = comp.root;
+        watch_root(&conn, root);
+        comp.copy_mode = copy_mode;
+
+        // Top-level at (100,100) 400x300, child pane at rel (50,50) 200x150.
+        let top = client.generate_id().unwrap();
+        client
+            .create_window(
+                x11rb::COPY_DEPTH_FROM_PARENT,
+                top,
+                root,
+                100,
+                100,
+                400,
+                300,
+                0,
+                WindowClass::INPUT_OUTPUT,
+                x11rb::COPY_FROM_PARENT,
+                &CreateWindowAux::new().background_pixel(BACKGROUND),
+            )
+            .unwrap();
+        let child = client.generate_id().unwrap();
+        client
+            .create_window(
+                x11rb::COPY_DEPTH_FROM_PARENT,
+                child,
+                top,
+                50,
+                50,
+                200,
+                150,
+                0,
+                WindowClass::INPUT_OUTPUT,
+                x11rb::COPY_FROM_PARENT,
+                &CreateWindowAux::new().background_pixel(CHILD),
+            )
+            .unwrap();
+        let gc = |fg: u32| {
+            let gc = client.generate_id().unwrap();
+            client
+                .create_gc(
+                    gc,
+                    top,
+                    &x11rb::protocol::xproto::CreateGCAux::new().foreground(fg),
+                )
+                .unwrap();
+            gc
+        };
+        let (content_gc, child_gc) = (gc(CONTENT), gc(CHILD));
+        client.map_window(top).unwrap();
+        client.map_window(child).unwrap();
+        client.get_input_focus().unwrap().reply().unwrap();
+        comp.sync_needed = true;
+        comp.damage_everything();
+        draw(&client, top, content_gc, 400, 300);
+        draw(&client, child, child_gc, 200, 150);
+        pump(&conn, &mut comp);
+        assert_eq!(pixel(&conn, root, 200, 200), CHILD, "child pane not shown");
+        assert_eq!(pixel(&conn, root, 120, 120), CONTENT, "parent not shown");
+
+        // Close the pane: unmap the child and repaint the exposed parent
+        // area, as a toolkit does on Expose.
+        client.unmap_window(child).unwrap();
+        client
+            .poly_fill_rectangle(
+                top,
+                content_gc,
+                &[x11rb::protocol::xproto::Rectangle {
+                    x: 50,
+                    y: 50,
+                    width: 200,
+                    height: 150,
+                }],
+            )
+            .unwrap();
+        client.get_input_focus().unwrap().reply().unwrap();
+        pump(&conn, &mut comp);
+        assert_eq!(
+            pixel(&conn, root, 200, 200),
+            CONTENT,
+            "ghost of the closed pane remained"
+        );
+
+        // Reopen the pane and shrink it; the vacated strip is repainted by
+        // the client and must not keep child pixels.
+        client.map_window(child).unwrap();
+        draw(&client, child, child_gc, 200, 150);
+        pump(&conn, &mut comp);
+        assert_eq!(
+            pixel(&conn, root, 200, 200),
+            CHILD,
+            "reopened pane not shown"
+        );
+        let aux = x11rb::protocol::xproto::ConfigureWindowAux::new()
+            .width(100)
+            .height(75);
+        client.configure_window(child, &aux).unwrap();
+        client
+            .poly_fill_rectangle(
+                top,
+                content_gc,
+                &[x11rb::protocol::xproto::Rectangle {
+                    x: 150,
+                    y: 50,
+                    width: 100,
+                    height: 150,
+                }],
+            )
+            .unwrap();
+        draw(&client, child, child_gc, 100, 75);
+        pump(&conn, &mut comp);
+        assert_eq!(pixel(&conn, root, 200, 187), CHILD, "shrunk pane not shown");
+        assert_eq!(
+            pixel(&conn, root, 300, 200),
+            CONTENT,
+            "ghost pixels in the strip the pane vacated"
+        );
+
+        // Resize the top-level (tab bar grows the window), let the client
+        // redraw everything, and check old and new extents.
+        let aux = x11rb::protocol::xproto::ConfigureWindowAux::new()
+            .width(500)
+            .height(350);
+        conn.configure_window(top, &aux).unwrap();
+        comp.resize_window(&conn, top, 500, 350, 0);
+        spin(&conn, &mut comp, Duration::from_millis(40));
+        draw(&client, top, content_gc, 500, 350);
+        draw(&client, child, child_gc, 100, 75);
+        pump(&conn, &mut comp);
+        assert_eq!(
+            pixel(&conn, root, 200, 187),
+            CHILD,
+            "pane lost after top resize"
+        );
+        assert_eq!(
+            pixel(&conn, root, 550, 400),
+            CONTENT,
+            "new top-level extent not shown after resize"
+        );
+
+        // Destroy the top-level (and its child) while a frame is pending.
+        comp.damage_window(top);
+        client.destroy_window(top).unwrap();
+        // Flush the destroy to the server before pumping our own connection.
+        client.get_input_focus().unwrap().reply().unwrap();
+        pump(&conn, &mut comp);
+        let gone = pixel(&conn, root, 200, 187);
+        assert!(
+            gone != CHILD && gone != CONTENT,
+            "destroyed window left pixels behind ({gone:#x}) copy_mode={copy_mode} \
+             dirty={} pending={:?} serial={} children={} tracked={} settling={}",
+            comp.dirty,
+            comp.pending_serial,
+            comp.serial,
+            comp.children.len(),
+            comp.windows.len(),
+            comp.settling.len(),
+        );
+        comp.shutdown(&conn);
+    }
+}
+
 #[test]
 #[ignore = "needs an X server"]
 fn opaque_fullscreen_window_suspends_compositing() {
