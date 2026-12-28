@@ -416,6 +416,7 @@ pub enum StatusIcon {
     Volume,
     Battery,
     Bluetooth,
+    Power,
 }
 
 /// Accent labels that communicate network state without changing the label's
@@ -425,6 +426,9 @@ pub fn status_label_foreground(label: &str, default: u32) -> u32 {
         "OFF" | crate::network::ICON_OFFLINE => 0xff5f5f,
         "WAIT" | crate::network::ICON_CONNECTING => 0xffd75f,
         "MUTE" => 0x808080,
+        _ if label.starts_with(crate::network::ICON_OFFLINE) => 0xff5f5f,
+        _ if label.starts_with(crate::network::ICON_CONNECTING) => 0xffd75f,
+        _ if label.starts_with(crate::network::ICON_VOL_OFF) => 0x808080,
         _ => default,
     }
 }

@@ -713,6 +713,7 @@ impl Wm {
             Action::Network => self.spawn_network(),
             Action::Volume => self.spawn_volume(),
             Action::Battery => self.spawn_battery(),
+            Action::Power => self.spawn_power(),
             Action::Bluetooth => self.spawn_bluetooth(),
             Action::ToggleBar => self.toggle_bar(),
             Action::ToggleVacantTags => self.toggle_vacant_tags(),

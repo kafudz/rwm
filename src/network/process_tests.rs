@@ -7,7 +7,9 @@ use std::time::Duration;
 
 #[test]
 fn textual_status_labels_keep_their_popup_actions_and_state_colors() {
-    use super::{status_label_foreground, status_label_kind, StatusIcon};
+    use super::{
+        status_label_foreground, status_label_kind, StatusIcon, ICON_VOL_MID, ICON_VOL_OFF,
+    };
 
     assert_eq!(status_label_kind("WIFI"), Some(StatusIcon::Network));
     assert_eq!(status_label_kind("LAN"), Some(StatusIcon::Network));
@@ -22,6 +24,49 @@ fn textual_status_labels_keep_their_popup_actions_and_state_colors() {
     assert_eq!(status_label_foreground("WAIT", 0xffffff), 0xffd75f);
     assert_eq!(status_label_foreground("MUTE", 0xffffff), 0x808080);
     assert_eq!(status_label_foreground("WIFI", 0x123456), 0x123456);
+    assert_eq!(
+        status_label_foreground(&format!("{}50%", ICON_VOL_OFF), 0x123456),
+        0x808080
+    );
+    assert_eq!(
+        status_label_foreground(&format!("{}50%", ICON_VOL_MID), 0x123456),
+        0x123456
+    );
+}
+
+#[test]
+fn bar_status_items_include_volume_battery_percentages_and_power() {
+    use super::*;
+    let volume = Volume {
+        percent: 42,
+        muted: false,
+    };
+    let label = volume_status_label(volume);
+    assert_eq!(label, format!("{}42%", volume_icon(volume)));
+    assert_eq!(status_label_kind(&label), Some(StatusIcon::Volume));
+
+    let battery = parse_battery("73", "Charging").expect("battery");
+    let label = battery_status_label(battery);
+    assert_eq!(label, format!("{}73%", battery_icon(battery)));
+    assert_eq!(status_label_kind(&label), Some(StatusIcon::Battery));
+
+    // Every battery icon variant and the muted volume icon keep their popup.
+    for icon in BATTERY_LEVELS
+        .iter()
+        .chain(BATTERY_CHARGING.iter())
+        .chain([&BATTERY_FULL, &BATTERY_CHARGING_FULL])
+    {
+        assert_eq!(
+            status_label_kind(&format!("{icon}100%")),
+            Some(StatusIcon::Battery)
+        );
+    }
+    assert_eq!(
+        status_label_kind(&format!("{}0%", ICON_VOL_OFF)),
+        Some(StatusIcon::Volume)
+    );
+    // The right-edge power button opens the system popup on its own cell.
+    assert_eq!(status_label_kind(ICON_POWER), Some(StatusIcon::Power));
 }
 
 #[test]
@@ -37,6 +82,7 @@ fn status_icons_follow_state_and_open_the_right_popup() {
         (ICON_OFFLINE, StatusIcon::Network),
         (ICON_VOL_MID, StatusIcon::Volume),
         (BATTERY_CHARGING[3], StatusIcon::Battery),
+        (ICON_POWER, StatusIcon::Power),
     ] {
         assert_eq!(status_label_kind(icon), Some(kind));
     }

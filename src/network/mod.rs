@@ -503,23 +503,39 @@ fn active_wifi_signal() -> Option<u32> {
     ])?)
 }
 
-/// Which popup a status icon belongs to.
+/// Which popup a status icon belongs to. Composite labels (icon glyph plus
+/// a percentage, for example `<volume icon>50%`) keep the same kind as their
+/// leading icon so the whole cell remains one click target.
 fn status_icon_kind(label: &str) -> Option<StatusIcon> {
     let network = [ICON_WIFI, ICON_WIRED, ICON_CONNECTING, ICON_OFFLINE];
     let volume = [ICON_VOL_OFF, ICON_VOL_LOW, ICON_VOL_MID, ICON_VOL_HIGH];
-    if network.contains(&label) || WIFI_LEVELS.contains(&label) {
+    if network.iter().any(|icon| label.starts_with(icon))
+        || WIFI_LEVELS.iter().any(|icon| label.starts_with(icon))
+    {
         Some(StatusIcon::Network)
-    } else if volume.contains(&label) {
+    } else if volume.iter().any(|icon| label.starts_with(icon)) {
         Some(StatusIcon::Volume)
-    } else if label == BATTERY_FULL
-        || label == BATTERY_CHARGING_FULL
-        || BATTERY_LEVELS.contains(&label)
-        || BATTERY_CHARGING.contains(&label)
+    } else if label.starts_with(BATTERY_FULL)
+        || label.starts_with(BATTERY_CHARGING_FULL)
+        || BATTERY_LEVELS.iter().any(|icon| label.starts_with(icon))
+        || BATTERY_CHARGING.iter().any(|icon| label.starts_with(icon))
     {
         Some(StatusIcon::Battery)
+    } else if label.starts_with(ICON_POWER) {
+        Some(StatusIcon::Power)
     } else {
         None
     }
+}
+
+/// Volume status item: state icon followed by the current volume percentage.
+fn volume_status_label(volume: Volume) -> String {
+    format!("{}{}%", volume_icon(volume), volume.percent)
+}
+
+/// Battery status item: charge icon followed by the battery percentage.
+fn battery_status_label(battery: Battery) -> String {
+    format!("{}{}%", battery_icon(battery), battery.percent)
 }
 
 pub fn status_text() -> String {
@@ -541,12 +557,16 @@ pub fn status_text() -> String {
     let mut text = network_icon.to_owned();
     if let Some(volume) = read_volume() {
         text.push(' ');
-        text.push_str(volume_icon(volume));
+        text.push_str(&volume_status_label(volume));
     }
     if let Some(battery) = read_battery() {
         text.push(' ');
-        text.push_str(battery_icon(battery));
+        text.push_str(&battery_status_label(battery));
     }
+    // The power button stays at the right edge and opens the system popup
+    // (brightness, battery, lock/reboot/shutdown) even without a battery.
+    text.push(' ');
+    text.push_str(ICON_POWER);
     text
 }
 

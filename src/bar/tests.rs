@@ -8,6 +8,21 @@ fn bar_class_matches_rwm_name() {
 }
 
 #[test]
+fn status_label_parts_splits_composite_icon_and_value() {
+    assert_eq!(status_label_parts("VOL"), (None, "VOL"));
+    assert_eq!(status_label_parts("50%"), (None, "50%"));
+    assert_eq!(status_label_parts("\u{f057e}"), (Some('\u{f057e}'), ""));
+    assert_eq!(
+        status_label_parts("\u{f057e}50%"),
+        (Some('\u{f057e}'), "50%")
+    );
+    assert_eq!(
+        status_label_parts("\u{f0082}100%"),
+        (Some('\u{f0082}'), "100%")
+    );
+}
+
+#[test]
 fn loads_nerd_font_for_bar() {
     let config = &crate::config::DEFAULT_CONFIG;
     // No usable font in this environment (bare CI image): skip, like

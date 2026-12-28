@@ -110,9 +110,10 @@ short-lived child, so no external menu/dmenu binary is required:
   Makes no network requests.
 - **Network** (click the network icon): connections and Wi-Fi, plus a
   Bluetooth section and a connection-editor button.
-- **Volume** (click the volume icon): output device and volume controls.
-- **System** (click the battery icon): brightness, battery state, and
-  lock/power actions.
+- **Volume** (click the volume icon or its percentage): output device and
+  volume controls.
+- **System** (click the battery icon or its percentage, or the right-edge
+  power button): brightness, battery state, and lock/power actions.
 
 ## Configure
 

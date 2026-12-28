@@ -137,6 +137,8 @@ pub enum Action {
     Volume,
     /// Open the battery popup.
     Battery,
+    /// Open the system popup from the power button.
+    Power,
     /// Open the Bluetooth section of the network popup.
     Bluetooth,
     ToggleBar,
@@ -199,6 +201,8 @@ pub enum Click {
     Volume,
     /// The battery icon in the status cluster.
     Battery,
+    /// The power button at the right edge of the status cluster.
+    Power,
     /// The Bluetooth icon in the status cluster.
     Bluetooth,
     WinTitle,

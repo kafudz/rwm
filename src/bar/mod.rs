@@ -42,9 +42,15 @@ use crate::network::{status_label_foreground, status_label_kind, StatusIcon};
 use crate::present;
 use crate::util::Rect;
 
-/// The glyph of a status item that is an icon (a private-use code point).
-fn status_icon(label: &str) -> Option<char> {
-    label.chars().next().filter(|&c| c >= '\u{e000}')
+/// Split a status item into its optional leading icon glyph (a private-use
+/// code point) and any text drawn beside it. Composite items such as
+/// `<volume icon>50%` stay one token, and therefore one click target, while
+/// drawing the icon and percentage with their own metrics.
+fn status_label_parts(label: &str) -> (Option<char>, &str) {
+    match label.chars().next() {
+        Some(glyph) if glyph >= '\u{e000}' => (Some(glyph), &label[glyph.len_utf8()..]),
+        _ => (None, label),
+    }
 }
 
 /// `WM_CLASS` advertised by every bar window.
@@ -56,6 +62,8 @@ pub const MODULE_GAP: u32 = 5;
 
 /// Horizontal inset inside each textual status control at 96 DPI.
 const STATUS_LABEL_PAD_X: u32 = 5;
+/// Space between a status icon and its trailing value (for example `50%`).
+const STATUS_ICON_TEXT_GAP: u32 = 2;
 /// Spacing between adjacent textual status controls at 96 DPI.
 const STATUS_LABEL_GAP: u32 = 8;
 /// Small leading inset before the status-label cluster at 96 DPI.
@@ -531,12 +539,16 @@ impl Bar {
     }
 
     /// Width of one status item: an icon takes the same cell as the other bar
-    /// icons, text its measured width.
+    /// icons, text its measured width, and a composite item adds a small gap
+    /// plus the measured value text.
     pub(crate) fn status_item_width(&self, label: &str) -> u32 {
-        if status_icon(label).is_some() {
-            self.clock_icon_size()
-        } else {
-            self.status_font().text_width(label)
+        match status_label_parts(label) {
+            (Some(_), "") => self.clock_icon_size(),
+            (Some(_), value) => self
+                .clock_icon_size()
+                .saturating_add(self.scaled_px(STATUS_ICON_TEXT_GAP))
+                .saturating_add(self.status_font().text_width(value)),
+            (None, text) => self.status_font().text_width(text),
         }
     }
 
@@ -555,26 +567,49 @@ impl Bar {
         for label in text.split_whitespace() {
             let label_width = self.status_item_width(label);
             let cell_width = label_width.saturating_add(pad_x.saturating_mul(2));
-            if let Some(glyph) = status_icon(label) {
-                let left = cx.saturating_add(pad_x.min(i32::MAX as u32) as i32);
-                self.workspace_font().draw_icon_centered_on_cap(
-                    Canvas::new(pixels, width, height),
-                    Rect::new(left, 0, label_width, label_width),
-                    glyph,
-                    status_label_foreground(label, icon_fg),
-                );
-            } else {
-                font.draw_text(
-                    Canvas::new(pixels, width, height),
-                    TextPlacement {
-                        x: cx,
-                        y: 0,
-                        width: cell_width,
-                        lpad: pad_x,
-                    },
-                    label,
-                    status_label_foreground(label, fg),
-                );
+            match status_label_parts(label) {
+                (Some(glyph), value) => {
+                    let left = cx.saturating_add(pad_x.min(i32::MAX as u32) as i32);
+                    let icon_size = self.clock_icon_size();
+                    self.workspace_font().draw_icon_centered_on_cap(
+                        Canvas::new(pixels, width, height),
+                        Rect::new(left, 0, icon_size, icon_size),
+                        glyph,
+                        status_label_foreground(label, icon_fg),
+                    );
+                    if !value.is_empty() {
+                        let text_x = left
+                            .saturating_add(icon_size.min(i32::MAX as u32) as i32)
+                            .saturating_add(
+                                self.scaled_px(STATUS_ICON_TEXT_GAP).min(i32::MAX as u32) as i32,
+                            );
+                        let value_width = font.text_width(value).saturating_add(2);
+                        font.draw_text(
+                            Canvas::new(pixels, width, height),
+                            TextPlacement {
+                                x: text_x,
+                                y: 0,
+                                width: value_width,
+                                lpad: 0,
+                            },
+                            value,
+                            status_label_foreground(label, fg),
+                        );
+                    }
+                }
+                (None, _) => {
+                    let _ = font.draw_text(
+                        Canvas::new(pixels, width, height),
+                        TextPlacement {
+                            x: cx,
+                            y: 0,
+                            width: cell_width,
+                            lpad: pad_x,
+                        },
+                        label,
+                        status_label_foreground(label, fg),
+                    );
+                }
             }
             cx = cx
                 .saturating_add(cell_width.min(i32::MAX as u32) as i32)
