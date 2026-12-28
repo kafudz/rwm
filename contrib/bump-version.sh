@@ -35,6 +35,24 @@ next="$major.$minor.$next_patch"
 tag="v$next"
 msg=${1:-"release v$next"}
 
+# Every PKGBUILD's pkgver (and the git PKGBUILD's pkgver() fallback) must
+# match Cargo.toml. Patches based on older trees have silently reverted
+# these fields before; refuse to release until they are fixed by hand.
+check_pkgver() {
+    want=$1
+    for pkgbuild in packaging/git/PKGBUILD packaging/local/PKGBUILD packaging/release/PKGBUILD; do
+        if ! grep -qx "pkgver=$want" "$pkgbuild"; then
+            echo "bump-version: $pkgbuild pkgver does not match $want; fix it first" >&2
+            exit 1
+        fi
+    done
+}
+check_pkgver "$major.$minor.$patch"
+if ! grep -q "echo \"$major.$minor.$patch\"" packaging/git/PKGBUILD; then
+    echo "bump-version: packaging/git/PKGBUILD pkgver() fallback does not match $major.$minor.$patch; fix it first" >&2
+    exit 1
+fi
+
 if git tag -l "$tag" | grep -q .; then
     echo "bump-version: tag $tag already exists" >&2
     exit 1
@@ -45,6 +63,7 @@ fi
 sed -i "s/^version = \".*\"/version = \"$next\"/" Cargo.toml
 sed -i "s/^pkgver=.*/pkgver=$next/" packaging/git/PKGBUILD packaging/local/PKGBUILD packaging/release/PKGBUILD
 sed -i "s/echo \"$major.$minor.$patch\"/echo \"$next\"/" packaging/git/PKGBUILD
+check_pkgver "$next"
 
 # Refresh only this package's lockfile entry (never hand-edit the lockfile:
 # sed on it previously matched the wrong package's version lines).
