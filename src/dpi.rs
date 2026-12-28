@@ -124,10 +124,14 @@ fn dpi_for_monitor(pixels: (u32, u32), millimetres: (u32, u32)) -> f32 {
     // Diagonals, so that a rotated monitor gives the same answer.
     let diagonal = |a: u32, b: u32| f64::from(a).hypot(f64::from(b));
     let density = diagonal(pixels.0, pixels.1) / diagonal(mm_w, mm_h) * 25.4;
+    // Adjusted to the 96 DPI baseline: displays up to ~170 DPI physical —
+    // including common 14"/15.6" 1080p laptop panels (~140-160 DPI) — use
+    // 96 (1.0x) instead of scaling the whole UI up to 120. Only genuinely
+    // dense panels step up to the larger scales.
     match density {
-        d if d < 125.0 => 96.0,
-        d if d < 170.0 => 120.0,
-        d if d < 220.0 => 144.0,
+        d if d < 170.0 => 96.0,
+        d if d < 220.0 => 120.0,
+        d if d < 280.0 => 144.0,
         _ => 192.0,
     }
 }
@@ -177,11 +181,14 @@ mod tests {
 
     #[test]
     fn common_monitors_get_common_scales() {
+        // Adjusted to the 96 baseline: 14"/15.6" 1080p panels (~140-160 DPI
+        // physical) stay at 1.0x instead of scaling up to 120 (1.25x).
         assert_eq!(dpi_for_monitor((1920, 1080), (527, 296)), 96.0); // 24" 1080p
         assert_eq!(dpi_for_monitor((2560, 1440), (597, 336)), 96.0); // 27" 1440p
-        assert_eq!(dpi_for_monitor((1920, 1080), (309, 174)), 120.0); // 14" 1080p
-        assert_eq!(dpi_for_monitor((1080, 1920), (309, 174)), 120.0); // rotated
-        assert_eq!(dpi_for_monitor((2560, 1600), (286, 179)), 192.0); // 13" 1600p
+        assert_eq!(dpi_for_monitor((1920, 1080), (309, 174)), 96.0); // 14" 1080p
+        assert_eq!(dpi_for_monitor((1080, 1920), (309, 174)), 96.0); // rotated
+        assert_eq!(dpi_for_monitor((1920, 1080), (344, 194)), 96.0); // 15.6" 1080p
+        assert_eq!(dpi_for_monitor((2560, 1600), (286, 179)), 144.0); // 13" 1600p
         assert_eq!(dpi_for_monitor((3840, 2160), (344, 194)), 192.0); // 15.6" 4K
     }
 

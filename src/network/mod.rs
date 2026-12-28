@@ -953,19 +953,19 @@ fn live_detail<'a>(l: &'a Line, panel: &Panel) -> Cow<'a, str> {
         Kind::VolumeHeader => panel
             .vol
             .map(volume_detail)
-            .map_or_else(|| Cow::Borrowed(l.detail.as_str()), Cow::Owned),
+            .map_or(Cow::Borrowed(l.detail.as_str()), Cow::Owned),
         Kind::MicrophoneHeader => panel
             .mic
             .map(microphone_detail)
-            .map_or_else(|| Cow::Borrowed(l.detail.as_str()), Cow::Owned),
+            .map_or(Cow::Borrowed(l.detail.as_str()), Cow::Owned),
         Kind::BatteryHeader => panel
             .battery
             .map(battery_detail)
-            .map_or_else(|| Cow::Borrowed(l.detail.as_str()), Cow::Owned),
+            .map_or(Cow::Borrowed(l.detail.as_str()), Cow::Owned),
         Kind::BrightnessHeader => panel
             .bright
             .map(brightness_detail)
-            .map_or_else(|| Cow::Borrowed(l.detail.as_str()), Cow::Owned),
+            .map_or(Cow::Borrowed(l.detail.as_str()), Cow::Owned),
         _ => Cow::Borrowed(&l.detail),
     }
 }
@@ -975,7 +975,7 @@ fn live_text<'a>(l: &'a Line, panel: &Panel) -> Cow<'a, str> {
         Kind::BatteryEstimate => panel
             .battery
             .map(battery_estimate)
-            .map_or_else(|| Cow::Borrowed(l.text.as_str()), Cow::Owned),
+            .map_or(Cow::Borrowed(l.text.as_str()), Cow::Owned),
         _ => Cow::Borrowed(l.text.as_str()),
     }
 }

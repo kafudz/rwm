@@ -49,7 +49,7 @@ sha256sums=('SKIP')
 pkgver() {
   cd "$pkgname"
   # Gracefully handle repositories with or without git tags
-  local _tag=$(git describe --tags --abbrev=0 2>/dev/null || echo "0.2.27")
+  local _tag=$(git describe --tags --abbrev=0 2>/dev/null || echo "0.2.29")
   local _commits=$(git rev-list --count HEAD)
   local _hash=$(git rev-parse --short HEAD)
   printf "%s.r%s.g%s" "${_tag#v}" "$_commits" "$_hash"
