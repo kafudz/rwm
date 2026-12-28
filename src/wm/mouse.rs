@@ -5,23 +5,142 @@ use crate::util::clamp_u16;
 use x11rb::errors::ConnectionError;
 use x11rb::protocol::xproto::{CreateGCAux, Gravity, Rectangle};
 
-/// The parts of a window that growing from `old` to `new` adds: the strip to
-/// the right and the strip below, without overlap.
-fn grown_area(old: (u32, u32), new: (u32, u32)) -> Vec<Rectangle> {
-    let mut strips = Vec::with_capacity(2);
-    let mut push = |x: u32, y: u32, width: u32, height: u32| {
-        if width > 0 && height > 0 {
-            strips.push(Rectangle {
-                x: x.min(i16::MAX as u32) as i16,
-                y: y.min(i16::MAX as u32) as i16,
-                width: clamp_u16(width as i64),
-                height: clamp_u16(height as i64),
-            });
+/// Smallest width or height a mouse resize produces.
+const MIN_RESIZE: u32 = 32;
+/// How close an edge must come to the work area to stick to it, at 96 DPI.
+const SNAP_DISTANCE: u32 = 12;
+
+/// The corner a resize drags.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Corner {
+    left: bool,
+    top: bool,
+}
+
+impl Corner {
+    /// Glyph in the X cursor font.
+    fn cursor_glyph(self) -> u16 {
+        match (self.left, self.top) {
+            (true, true) => 134,
+            (false, true) => 136,
+            (true, false) => 12,
+            (false, false) => 14,
         }
+    }
+
+    /// `start` resized to `w`×`h` with the opposite corner unmoved.
+    fn anchored(self, start: Rect, w: u32, h: u32) -> Rect {
+        let x = if self.left {
+            start.x + start.w as i32 - w as i32
+        } else {
+            start.x
+        };
+        let y = if self.top {
+            start.y + start.h as i32 - h as i32
+        } else {
+            start.y
+        };
+        Rect::new(x, y, w, h)
+    }
+}
+
+struct Limits {
+    min: (u32, u32),
+    /// Zero means unlimited.
+    max: (u32, u32),
+    area: Rect,
+    snap: i32,
+    border: u32,
+}
+
+/// One dimension of a resize. `start` and `len` describe the window without
+/// its border; `lead` is set when the left or top edge is the one moving.
+fn resize_axis(
+    (start, len): (i32, u32),
+    lead: bool,
+    delta: i32,
+    (min, max): (u32, u32),
+    (area_start, area_len): (i32, u32),
+    snap: i32,
+    border: u32,
+) -> u32 {
+    let delta = if lead {
+        -i64::from(delta)
+    } else {
+        i64::from(delta)
     };
-    push(old.0, 0, new.0.saturating_sub(old.0), new.1);
-    push(0, old.1, old.0.min(new.0), new.1.saturating_sub(old.1));
-    strips
+    let mut size = i64::from(len) + delta;
+    let border = i64::from(border) * 2;
+    // The size at which the moving edge meets the edge of the work area.
+    let fit = if lead {
+        i64::from(start) + i64::from(len) - i64::from(area_start)
+    } else {
+        i64::from(area_start) + i64::from(area_len) - i64::from(start) - border
+    };
+    if (size - fit).abs() <= i64::from(snap) {
+        size = fit;
+    }
+    if max >= min {
+        size = size.min(i64::from(max));
+    }
+    size.clamp(i64::from(min), i64::from(u16::MAX)) as u32
+}
+
+fn resize_rect(start: Rect, corner: Corner, delta: (i32, i32), limits: &Limits) -> Rect {
+    let area = limits.area;
+    let w = resize_axis(
+        (start.x, start.w),
+        corner.left,
+        delta.0,
+        (limits.min.0, limits.max.0),
+        (area.x, area.w),
+        limits.snap,
+        limits.border,
+    );
+    let h = resize_axis(
+        (start.y, start.h),
+        corner.top,
+        delta.1,
+        (limits.min.1, limits.max.1),
+        (area.y, area.h),
+        limits.snap,
+        limits.border,
+    );
+    corner.anchored(start, w, h)
+}
+
+fn intersection(a: Rect, b: Rect) -> Rect {
+    let x = a.x.max(b.x);
+    let y = a.y.max(b.y);
+    let right = (a.x + a.w as i32).min(b.x + b.w as i32);
+    let bottom = (a.y + a.h as i32).min(b.y + b.h as i32);
+    Rect::new(x, y, (right - x).max(0) as u32, (bottom - y).max(0) as u32)
+}
+
+/// The parts of a `new`-sized window that `old` (x, y, width, height, in the
+/// new window's coordinates) does not cover, as up to four strips.
+fn grown_area(old: (i32, i32, u32, u32), new: (u32, u32)) -> Vec<Rectangle> {
+    let (nw, nh) = (i64::from(new.0), i64::from(new.1));
+    let (ox, oy) = (i64::from(old.0), i64::from(old.1));
+    let x0 = ox.clamp(0, nw);
+    let x1 = (ox + i64::from(old.2)).clamp(0, nw);
+    let y0 = oy.clamp(0, nh);
+    let y1 = (oy + i64::from(old.3)).clamp(0, nh);
+    [
+        (0, 0, nw, y0),
+        (0, y1, nw, nh - y1),
+        (0, y0, x0, y1 - y0),
+        (x1, y0, nw - x1, y1 - y0),
+    ]
+    .into_iter()
+    .filter(|&(_, _, w, h)| w > 0 && h > 0)
+    .map(|(x, y, w, h)| Rectangle {
+        x: crate::util::clamp_i16(x),
+        y: crate::util::clamp_i16(y),
+        width: clamp_u16(w),
+        height: clamp_u16(h),
+    })
+    .collect()
 }
 
 /// Paint the newly added parts of a resized window black.
@@ -30,7 +149,12 @@ fn grown_area(old: (u32, u32), new: (u32, u32)) -> Vec<Rectangle> {
 /// parts as they were on screen: the old border and the wallpaper, which pile
 /// up into a trail until the client redraws. Setting a background on the
 /// client would instead make it flash on every resize.
-fn clear_grown_area(conn: &impl Connection, win: Window, old: (u32, u32), new: (u32, u32)) {
+fn clear_grown_area(
+    conn: &impl Connection,
+    win: Window,
+    old: (i32, i32, u32, u32),
+    new: (u32, u32),
+) {
     let strips = grown_area(old, new);
     if strips.is_empty() {
         return;
@@ -91,14 +215,32 @@ impl Wm {
         self.finish_drag(&session);
     }
 
+    /// Resize the focused window from whichever corner is nearest the
+    /// pointer; the opposite corner stays put. Edges snap to the work area.
     pub(crate) fn resize_mouse(&mut self) {
         let Some(session) = self.begin_drag() else {
             return;
         };
+        let start = session.start;
+        let corner = Corner {
+            left: i64::from(session.px) < i64::from(start.x) + i64::from(start.w / 2),
+            top: i64::from(session.py) < i64::from(start.y) + i64::from(start.h / 2),
+        };
+        self.set_resize_cursor(corner);
         let hints = self.clients[session.key].hints;
         // Keep the real X border for the whole drag.
         let border = self.clients[session.key].border_width;
-        let mut shown = (session.start.w, session.start.h);
+        let limits = Limits {
+            min: (hints.min_w.max(MIN_RESIZE), hints.min_h.max(MIN_RESIZE)),
+            max: (hints.max_w, hints.max_h),
+            area: self
+                .monitors
+                .get(self.clients[session.key].monitor)
+                .map_or(self.screen_rect, |m| m.geometry),
+            snap: self.bar.scaled_px(SNAP_DISTANCE) as i32,
+            border: u32::from(border),
+        };
+        let mut shown = start;
         // A client with ForgetGravity loses all its contents on every resize
         // and is asked to redraw everything.
         let forgets = self
@@ -107,69 +249,107 @@ impl Wm {
             .ok()
             .and_then(|cookie| cookie.reply().ok())
             .is_some_and(|a| a.bit_gravity == Gravity::BIT_FORGET);
-        // The smallest width and height seen during this drag.
-        let mut floor = shown;
+        // The area every size of this drag has covered.
+        let mut floor = start;
         self.drag_loop(
             &session,
-            (session.start.w as i32, session.start.h as i32),
+            start,
             |wm, s, e| {
                 let Some(c) = wm.clients.get_mut(s.key) else {
                     return false;
                 };
-                let w = crate::util::sat_i32(s.start.w as i64 + (e.root_x as i64 - s.px as i64))
-                    .max(1) as u32;
-                let h = crate::util::sat_i32(s.start.h as i64 + (e.root_y as i64 - s.py as i64))
-                    .max(1) as u32;
-                let proposed = Rect::new(s.start.x, s.start.y, w, h);
-                let rect = if wm.config.resize_hints {
-                    hints.apply(proposed, true, wm.bar.height)
-                } else {
-                    proposed
-                };
-                if rect.w != c.geom.w || rect.h != c.geom.h {
-                    c.geom.w = rect.w;
-                    c.geom.h = rect.h;
+                let delta = (i32::from(e.root_x) - s.px, i32::from(e.root_y) - s.py);
+                let mut rect = resize_rect(s.start, corner, delta, &limits);
+                if wm.config.resize_hints {
+                    let hinted = hints.apply(rect, true, wm.bar.height);
+                    rect = corner.anchored(s.start, hinted.w, hinted.h);
+                }
+                if rect != c.geom {
+                    c.geom = rect;
                     if s.floating {
                         c.remember_floating_geom();
                     }
                 }
                 true
             },
-            |wm, s| {
-                wm.clients
-                    .get(s.key)
-                    .map(|c| (c.geom.w as i32, c.geom.h as i32))
-            },
-            move |wm, s, desired| {
-                let size = (desired.0.max(0) as u32, desired.1.max(0) as u32);
+            |wm, s| wm.clients.get(s.key).map(|c| c.geom),
+            move |wm, s, rect: Rect| {
                 wm.conn
                     .configure_window(
                         s.win,
-                        &ConfigureWindowAux::new().width(size.0).height(size.1),
+                        &ConfigureWindowAux::new()
+                            .x(rect.x)
+                            .y(rect.y)
+                            .width(rect.w)
+                            .height(rect.h),
                     )
                     .ok();
-                // A redirected client that forgets may still be several steps
-                // behind, with stale pixels everywhere beyond the smallest
-                // size. The compositor holds the old image meanwhile.
+                // A client that forgets leaves the pixels where they are on
+                // screen; one that does not moves them with the window. A
+                // redirected forgetful one may also be several steps behind,
+                // while the compositor holds the old image.
                 let redirected = wm.compositor.as_ref().is_some_and(|c| c.is_compositing());
-                let drawn = if forgets && redirected { floor } else { shown };
+                let drawn = if forgets {
+                    let kept = if redirected { floor } else { shown };
+                    (kept.x - rect.x, kept.y - rect.y, kept.w, kept.h)
+                } else {
+                    (0, 0, shown.w, shown.h)
+                };
                 // Before the compositor's damage reset below, so that this is
                 // not taken for the client's own redraw.
-                clear_grown_area(&wm.conn, s.win, drawn, size);
-                floor = (floor.0.min(size.0), floor.1.min(size.1));
-                shown = size;
+                clear_grown_area(&wm.conn, s.win, drawn, (rect.w, rect.h));
+                floor = intersection(floor, rect);
+                shown = rect;
                 if let Some(compositor) = wm.compositor.as_mut() {
+                    // Size first: it remembers where the old image was.
                     compositor.resize_window(
                         &wm.conn,
                         s.win,
-                        clamp_u16(desired.0.max(0) as i64),
-                        clamp_u16(desired.1.max(0) as i64),
+                        clamp_u16(i64::from(rect.w)),
+                        clamp_u16(i64::from(rect.h)),
                         border,
                     );
+                    compositor.move_window(s.win, rect.x, rect.y);
                 }
             },
         );
         self.finish_drag(&session);
+    }
+
+    /// Show which corner is being dragged. Failure keeps the old cursor.
+    fn set_resize_cursor(&self, corner: Corner) {
+        let (Ok(font), Ok(cursor)) = (self.conn.generate_id(), self.conn.generate_id()) else {
+            return;
+        };
+        if self.conn.open_font(font, b"cursor").is_err() {
+            return;
+        }
+        let glyph = corner.cursor_glyph();
+        let created = self.conn.create_glyph_cursor(
+            cursor,
+            font,
+            font,
+            glyph,
+            glyph + 1,
+            0,
+            0,
+            0,
+            0xffff,
+            0xffff,
+            0xffff,
+        );
+        if created.is_ok() {
+            self.conn
+                .change_active_pointer_grab(
+                    cursor,
+                    x11rb::CURRENT_TIME,
+                    EventMask::BUTTON_MOTION | EventMask::BUTTON_RELEASE,
+                )
+                .ok();
+            // The grab keeps its own reference.
+            self.conn.free_cursor(cursor).ok();
+        }
+        self.conn.close_font(font).ok();
     }
 
     /// Common drag prologue: focused client, pointer position, fullscreen
@@ -230,17 +410,18 @@ impl Wm {
     /// one). `desired_of` reads the current target geometry and `apply`
     /// pushes it to the server; the final position is applied on release
     /// even if a frame was still in flight.
-    fn drag_loop<U, D, A>(
+    fn drag_loop<T, U, D, A>(
         &mut self,
         session: &DragSession,
-        initial_applied: (i32, i32),
+        initial_applied: T,
         mut update: U,
         desired_of: D,
         mut apply: A,
     ) where
         U: FnMut(&mut Wm, &DragSession, &x11rb::protocol::xproto::MotionNotifyEvent) -> bool,
-        D: Fn(&Wm, &DragSession) -> Option<(i32, i32)>,
-        A: FnMut(&mut Wm, &DragSession, (i32, i32)),
+        T: Copy + PartialEq,
+        D: Fn(&Wm, &DragSession) -> Option<T>,
+        A: FnMut(&mut Wm, &DragSession, T),
     {
         let frame_interval = Some(mouse_frame_interval(self.config.refresh_rate));
         let mut last_frame = Instant::now();
@@ -337,10 +518,10 @@ impl Wm {
 }
 
 #[cfg(test)]
-mod grown_area_tests {
-    use super::grown_area;
+mod resize_tests {
+    use super::*;
 
-    fn rects(old: (u32, u32), new: (u32, u32)) -> Vec<(i16, i16, u16, u16)> {
+    fn rects(old: (i32, i32, u32, u32), new: (u32, u32)) -> Vec<(i16, i16, u16, u16)> {
         grown_area(old, new)
             .iter()
             .map(|r| (r.x, r.y, r.width, r.height))
@@ -350,16 +531,50 @@ mod grown_area_tests {
     #[test]
     fn growing_covers_only_the_added_strips() {
         assert_eq!(
-            rects((100, 80), (130, 90)),
-            [(100, 0, 30, 90), (0, 80, 100, 10)]
+            rects((0, 0, 100, 80), (130, 90)),
+            [(0, 80, 130, 10), (100, 0, 30, 80)]
         );
-        assert_eq!(rects((100, 80), (130, 60)), [(100, 0, 30, 60)]);
-        assert_eq!(rects((100, 80), (60, 90)), [(0, 80, 60, 10)]);
+        // Grown to the left and upward.
+        assert_eq!(
+            rects((30, 10, 100, 80), (130, 90)),
+            [(0, 0, 130, 10), (0, 10, 30, 80)]
+        );
+        assert!(rects((0, 0, 100, 80), (60, 40)).is_empty());
+        assert!(rects((-20, -10, 100, 80), (60, 40)).is_empty());
+    }
+
+    const LIMITS: Limits = Limits {
+        min: (50, 40),
+        max: (0, 0),
+        area: Rect {
+            x: 0,
+            y: 20,
+            w: 1000,
+            h: 780,
+        },
+        snap: 12,
+        border: 1,
+    };
+
+    fn drag(left: bool, top: bool, dx: i32, dy: i32) -> (i32, i32, u32, u32) {
+        let start = Rect::new(100, 100, 400, 300);
+        let r = resize_rect(start, Corner { left, top }, (dx, dy), &LIMITS);
+        (r.x, r.y, r.w, r.h)
     }
 
     #[test]
-    fn shrinking_or_unchanged_paints_nothing() {
-        assert!(rects((100, 80), (100, 80)).is_empty());
-        assert!(rects((100, 80), (60, 40)).is_empty());
+    fn the_opposite_corner_stays_put() {
+        assert_eq!(drag(false, false, 50, 20), (100, 100, 450, 320));
+        assert_eq!(drag(true, true, -50, -20), (50, 80, 450, 320));
+        assert_eq!(drag(true, false, 30, 10), (130, 100, 370, 310));
+    }
+
+    #[test]
+    fn sizes_are_limited_and_edges_snap() {
+        assert_eq!(drag(true, true, 900, 900), (450, 360, 50, 40));
+        // Right edge 8 px short of the screen edge sticks to it.
+        assert_eq!(drag(false, false, 490, 0), (100, 100, 898, 300));
+        // Left and top edges stick to the work area.
+        assert_eq!(drag(true, true, -93, -72), (0, 20, 500, 380));
     }
 }

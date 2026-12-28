@@ -422,8 +422,8 @@ pub enum StatusIcon {
 /// click target or measured geometry.
 pub fn status_label_foreground(label: &str, default: u32) -> u32 {
     match label {
-        "OFF" => 0xff5f5f,
-        "WAIT" => 0xffd75f,
+        "OFF" | crate::network::ICON_OFFLINE => 0xff5f5f,
+        "WAIT" | crate::network::ICON_CONNECTING => 0xffd75f,
         "MUTE" => 0x808080,
         _ => default,
     }
@@ -438,7 +438,7 @@ pub fn status_label_kind(label: &str) -> Option<StatusIcon> {
         "VOL" | "MUTE" => Some(StatusIcon::Volume),
         "PWR" => Some(StatusIcon::Battery),
         "BT" => Some(StatusIcon::Bluetooth),
-        _ => None,
+        _ => super::status_icon_kind(label),
     }
 }
 

@@ -25,15 +25,22 @@ fn textual_status_labels_keep_their_popup_actions_and_state_colors() {
 }
 
 #[test]
-fn network_states_are_converted_to_readable_labels() {
-    use super::{network_status_label, ICON_CONNECTING, ICON_OFFLINE, ICON_WIFI, ICON_WIRED};
-
-    assert_eq!(network_status_label(ICON_WIFI), "WIFI");
-    assert_eq!(network_status_label(ICON_WIRED), "LAN");
-    assert_eq!(network_status_label(ICON_CONNECTING), "WAIT");
-    assert_eq!(network_status_label(ICON_OFFLINE), "OFF");
+fn status_icons_follow_state_and_open_the_right_popup() {
+    use super::*;
+    assert_eq!(wifi_strength_icon(0), WIFI_LEVELS[0]);
+    assert_eq!(wifi_strength_icon(100), WIFI_LEVELS[3]);
+    assert_eq!(parse_active_signal(" :40\n*:72\n"), Some(72));
+    assert_eq!(parse_active_signal(" :40\n"), None);
+    for (icon, kind) in [
+        (ICON_WIFI, StatusIcon::Network),
+        (WIFI_LEVELS[1], StatusIcon::Network),
+        (ICON_OFFLINE, StatusIcon::Network),
+        (ICON_VOL_MID, StatusIcon::Volume),
+        (BATTERY_CHARGING[3], StatusIcon::Battery),
+    ] {
+        assert_eq!(status_label_kind(icon), Some(kind));
+    }
 }
-
 #[test]
 fn battery_capacity_prefers_energy_and_converts_charge() {
     use super::battery_capacity_uwh as cap;

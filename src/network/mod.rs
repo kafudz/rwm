@@ -145,6 +145,8 @@ fn ui_font_px(base: f32) -> f32 {
 }
 
 pub const ICON_WIFI: &str = "\u{f05a9}";
+/// Wi-Fi signal strength, one to four bars.
+const WIFI_LEVELS: [&str; 4] = ["\u{f091f}", "\u{f0922}", "\u{f0925}", "\u{f0928}"];
 pub const ICON_WIRED: &str = "\u{f0200}";
 pub const ICON_CONNECTING: &str = "\u{f16c0}";
 pub const ICON_OFFLINE: &str = "\u{f05aa}";
@@ -473,15 +475,50 @@ fn slider_percent(x: i32, x0: i32, x1: i32) -> u32 {
     (pos * 100 / span) as u32
 }
 
-fn network_status_label(icon: &str) -> &'static str {
-    if icon == ICON_WIFI {
-        "WIFI"
-    } else if icon == ICON_WIRED {
-        "LAN"
-    } else if icon == ICON_CONNECTING {
-        "WAIT"
+/// The Wi-Fi icon for the connected network's signal, 0 to 100.
+fn wifi_strength_icon(signal: u32) -> &'static str {
+    WIFI_LEVELS[(signal.min(100) / 26) as usize]
+}
+
+/// Signal of the network in use, from `nmcli -t -f IN-USE,SIGNAL`.
+fn parse_active_signal(text: &str) -> Option<u32> {
+    text.lines().find_map(|line| {
+        let fields = split_terse(line);
+        (fields.first()?.trim() == "*")
+            .then(|| fields.get(1)?.trim().parse().ok())
+            .flatten()
+    })
+}
+
+fn active_wifi_signal() -> Option<u32> {
+    parse_active_signal(&nmcli(&[
+        "-t",
+        "-f",
+        "IN-USE,SIGNAL",
+        "device",
+        "wifi",
+        "list",
+        "--rescan",
+        "no",
+    ])?)
+}
+
+/// Which popup a status icon belongs to.
+fn status_icon_kind(label: &str) -> Option<StatusIcon> {
+    let network = [ICON_WIFI, ICON_WIRED, ICON_CONNECTING, ICON_OFFLINE];
+    let volume = [ICON_VOL_OFF, ICON_VOL_LOW, ICON_VOL_MID, ICON_VOL_HIGH];
+    if network.contains(&label) || WIFI_LEVELS.contains(&label) {
+        Some(StatusIcon::Network)
+    } else if volume.contains(&label) {
+        Some(StatusIcon::Volume)
+    } else if label == BATTERY_FULL
+        || label == BATTERY_CHARGING_FULL
+        || BATTERY_LEVELS.contains(&label)
+        || BATTERY_CHARGING.contains(&label)
+    {
+        Some(StatusIcon::Battery)
     } else {
-        "OFF"
+        None
     }
 }
 
@@ -496,14 +533,19 @@ pub fn status_text() -> String {
         Some(text) => summarize(&parse_devices(&text)),
         None => sysfs_summary(),
     };
-    let mut text = network_status_label(network_icon).to_owned();
+    let network_icon = if network_icon == ICON_WIFI {
+        active_wifi_signal().map_or(ICON_WIFI, wifi_strength_icon)
+    } else {
+        network_icon
+    };
+    let mut text = network_icon.to_owned();
     if let Some(volume) = read_volume() {
-        text.push_str(if volume.muted { " MUTE" } else { " VOL" });
+        text.push(' ');
+        text.push_str(volume_icon(volume));
     }
-    if read_battery().is_some() {
-        // `PWR` deliberately avoids bringing back the old `BAT` label or a
-        // percentage field; the same system popup remains attached to it.
-        text.push_str(" PWR");
+    if let Some(battery) = read_battery() {
+        text.push(' ');
+        text.push_str(battery_icon(battery));
     }
     text
 }
@@ -911,19 +953,19 @@ fn live_detail<'a>(l: &'a Line, panel: &Panel) -> Cow<'a, str> {
         Kind::VolumeHeader => panel
             .vol
             .map(volume_detail)
-            .map_or(Cow::Borrowed(l.detail.as_str()), Cow::Owned),
+            .map_or_else(|| Cow::Borrowed(l.detail.as_str()), Cow::Owned),
         Kind::MicrophoneHeader => panel
             .mic
             .map(microphone_detail)
-            .map_or(Cow::Borrowed(l.detail.as_str()), Cow::Owned),
+            .map_or_else(|| Cow::Borrowed(l.detail.as_str()), Cow::Owned),
         Kind::BatteryHeader => panel
             .battery
             .map(battery_detail)
-            .map_or(Cow::Borrowed(l.detail.as_str()), Cow::Owned),
+            .map_or_else(|| Cow::Borrowed(l.detail.as_str()), Cow::Owned),
         Kind::BrightnessHeader => panel
             .bright
             .map(brightness_detail)
-            .map_or(Cow::Borrowed(l.detail.as_str()), Cow::Owned),
+            .map_or_else(|| Cow::Borrowed(l.detail.as_str()), Cow::Owned),
         _ => Cow::Borrowed(&l.detail),
     }
 }
@@ -933,7 +975,7 @@ fn live_text<'a>(l: &'a Line, panel: &Panel) -> Cow<'a, str> {
         Kind::BatteryEstimate => panel
             .battery
             .map(battery_estimate)
-            .map_or(Cow::Borrowed(l.text.as_str()), Cow::Owned),
+            .map_or_else(|| Cow::Borrowed(l.text.as_str()), Cow::Owned),
         _ => Cow::Borrowed(l.text.as_str()),
     }
 }

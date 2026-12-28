@@ -131,7 +131,8 @@ window gaps (press again to go back to plain tiling), `Mod+Space` cycles all fou
 
 `Mod+grave` toggles a scratchpad terminal: spawned floating on first use, then
 shown/hidden in place on the current tag (command and title in `src/config.rs`).
-`Mod+arrows` focuses by direction, and `Mod+Tab` / `Mod+Shift+Tab` cycle
+`Mod`+right-drag resizes from the corner nearest the pointer, and edges snap to
+the screen. `Mod+arrows` focuses by direction, and `Mod+Tab` / `Mod+Shift+Tab` cycle
 workspaces. The calendar popup shows the current time above the month grid
 and makes no network requests.
 

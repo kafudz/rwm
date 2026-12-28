@@ -642,6 +642,7 @@ impl DrawState<'_> {
                 nx,
                 network_text,
                 c.norm_fg,
+                c.sel_border,
             );
             right_limit = right_limit.min(nx);
             nx

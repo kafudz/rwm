@@ -222,7 +222,10 @@ impl Compositor {
                 match reset {
                     Some(cookie) => {
                         let deadline = Instant::now() + RESIZE_HOLD;
+                        let (x, y) = entry.shown_origin();
                         entry.held = Some(Hold {
+                            x,
+                            y,
                             until: deadline,
                             deadline,
                             drawn: false,

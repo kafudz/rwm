@@ -542,8 +542,8 @@ impl Compositor {
                 0,
                 0,
                 0,
-                entry.x,
-                entry.y,
+                entry.shown_origin().0,
+                entry.shown_origin().1,
                 width,
                 height,
             )?;

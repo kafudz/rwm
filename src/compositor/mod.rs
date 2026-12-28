@@ -349,6 +349,10 @@ struct Hold {
     /// Sequence number of the damage reset: older DamageNotify events are
     /// about drawing that happened before the resize.
     after: u16,
+    /// Where the old image was shown; a resize from the left or top moves the
+    /// window, and the old image must not move with it.
+    x: i16,
+    y: i16,
 }
 
 /// Longest a resized window that draws nothing keeps its old contents.
@@ -363,7 +367,13 @@ impl WindowEntry {
     /// Outer rectangle (border included) in root coordinates.
     fn outer_area(&self) -> Area {
         let (width, height) = self.shown_size();
-        Area::new(i32::from(self.x), i32::from(self.y), width, height)
+        let (x, y) = self.shown_origin();
+        Area::new(i32::from(x), i32::from(y), width, height)
+    }
+
+    /// Top-left corner on screen.
+    fn shown_origin(&self) -> (i16, i16) {
+        self.held.map_or((self.x, self.y), |hold| (hold.x, hold.y))
     }
 
     /// Size on screen, border included. A held window keeps its whole old

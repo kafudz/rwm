@@ -40,6 +40,12 @@ use crate::modules::{
 use crate::monitor::Monitor;
 use crate::network::{status_label_foreground, status_label_kind, StatusIcon};
 use crate::present;
+use crate::util::Rect;
+
+/// The glyph of a status item that is an icon (a private-use code point).
+fn status_icon(label: &str) -> Option<char> {
+    label.chars().next().filter(|&c| c >= '\u{e000}')
+}
 
 /// `WM_CLASS` advertised by every bar window.
 pub const BAR_WM_CLASS: &[u8] = b"rwm\0rwm\0";
@@ -472,7 +478,7 @@ impl Bar {
             text,
             self.status_label_pad_x(),
             self.status_label_gap(),
-            |label| self.font.text_width(label),
+            |label| self.status_item_width(label),
         );
         if content == 0 {
             0
@@ -507,7 +513,7 @@ impl Bar {
             self.status_label_pad_x(),
             self.status_label_gap(),
             self.status_label_left_pad(),
-            |label| self.font.text_width(label),
+            |label| self.status_item_width(label),
         )
     }
 
@@ -520,13 +526,23 @@ impl Bar {
             self.status_label_pad_x(),
             self.status_label_gap(),
             self.status_label_left_pad(),
-            |label| self.font.text_width(label),
+            |label| self.status_item_width(label),
         )
+    }
+
+    /// Width of one status item: an icon takes the same cell as the other bar
+    /// icons, text its measured width.
+    pub(crate) fn status_item_width(&self, label: &str) -> u32 {
+        if status_icon(label).is_some() {
+            self.clock_icon_size()
+        } else {
+            self.status_font().text_width(label)
+        }
     }
 
     /// Draw status labels using the same font metrics as the bar's other text.
     /// Each label is padded, baseline-aligned, and measured by `text_width`.
-    fn draw_status_labels(&self, canvas: Canvas, x: i32, text: &str, fg: u32) {
+    fn draw_status_labels(&self, canvas: Canvas, x: i32, text: &str, fg: u32, icon_fg: u32) {
         let Canvas {
             buf: pixels,
             w: width,
@@ -537,20 +553,29 @@ impl Bar {
         let font = self.status_font();
         let mut cx = x.saturating_add(self.status_label_left_pad() as i32);
         for label in text.split_whitespace() {
-            let label_width = font.text_width(label);
+            let label_width = self.status_item_width(label);
             let cell_width = label_width.saturating_add(pad_x.saturating_mul(2));
-            let color = status_label_foreground(label, fg);
-            font.draw_text(
-                Canvas::new(pixels, width, height),
-                TextPlacement {
-                    x: cx,
-                    y: 0,
-                    width: cell_width,
-                    lpad: pad_x,
-                },
-                label,
-                color,
-            );
+            if let Some(glyph) = status_icon(label) {
+                let left = cx.saturating_add(pad_x.min(i32::MAX as u32) as i32);
+                self.workspace_font().draw_icon_centered_on_cap(
+                    Canvas::new(pixels, width, height),
+                    Rect::new(left, 0, label_width, label_width),
+                    glyph,
+                    status_label_foreground(label, icon_fg),
+                );
+            } else {
+                font.draw_text(
+                    Canvas::new(pixels, width, height),
+                    TextPlacement {
+                        x: cx,
+                        y: 0,
+                        width: cell_width,
+                        lpad: pad_x,
+                    },
+                    label,
+                    status_label_foreground(label, fg),
+                );
+            }
             cx = cx
                 .saturating_add(cell_width.min(i32::MAX as u32) as i32)
                 .saturating_add(gap.min(i32::MAX as u32) as i32);
