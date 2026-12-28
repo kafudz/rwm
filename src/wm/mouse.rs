@@ -2,7 +2,6 @@
 
 use super::*;
 use crate::util::clamp_u16;
-use x11rb::errors::ConnectionError;
 use x11rb::protocol::xproto::{CreateGCAux, Gravity, Rectangle};
 
 /// Smallest width or height a mouse resize produces.
@@ -491,21 +490,36 @@ impl Wm {
 
     /// Wait for the next event of a drag. While a resized window is held,
     /// keep the compositor running so the hold can expire even if the
-    /// pointer has stopped.
-    fn next_drag_event(&mut self) -> Result<x11rb::protocol::Event, ConnectionError> {
-        while self
-            .compositor
-            .as_ref()
-            .is_some_and(Compositor::resize_pending)
-        {
+    /// pointer has stopped. Otherwise still wake periodically: a drag can
+    /// stay idle across suspend/resume, and recovery must not wait for an
+    /// unrelated pointer event that never comes.
+    fn next_drag_event(&mut self) -> Result<x11rb::protocol::Event> {
+        loop {
             if let Some(event) = self.conn.poll_for_event()? {
                 return Ok(event);
             }
+            let wake = if self
+                .compositor
+                .as_ref()
+                .is_some_and(Compositor::resize_pending)
+            {
+                Duration::from_millis(2)
+            } else {
+                RESUME_CHECK_INTERVAL
+            };
+            let wake = timespec_from_duration(wake);
+            let mut fds = [PollFd::new(self.conn.stream(), PollFlags::IN)];
+            loop {
+                match poll(&mut fds, Some(&wake)) {
+                    Ok(_) => break,
+                    Err(rustix::io::Errno::INTR) => continue,
+                    Err(error) => return Err(error.into()),
+                }
+            }
+            self.check_for_resume();
             self.present_compositor();
-            self.conn.flush()?;
-            std::thread::sleep(Duration::from_millis(2));
+            let _ = self.conn.flush();
         }
-        self.conn.wait_for_event()
     }
 
     fn finish_drag(&mut self, session: &DragSession) {

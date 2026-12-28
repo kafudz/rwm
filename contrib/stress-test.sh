@@ -30,6 +30,11 @@ for _ in 1 2 3 4; do
 done
 sleep 1
 
+rss_kib() { awk '/^VmRSS:/{print $2}' "/proc/$1/status" 2>/dev/null || echo 0; }
+fd_count() { ls "/proc/$1/fd" 2>/dev/null | wc -l; }
+RSS_START=$(rss_kib "$WM")
+FDS_START=$(fd_count "$WM")
+
 fail() {
     echo "stress: FAIL: $1"
     grep -E "WARN|ERROR|panic" "$LOG" | head -20
@@ -83,5 +88,11 @@ sleep 5
 after=$(grep -c "Present frame completed" "$LOG")
 [ "$before" -gt 0 ] || fail "no frame was ever presented"
 [ $((after - before)) -le 10 ] || fail "idle desktop presented $((after - before)) frames in 5 s"
+RSS_END=$(rss_kib "$WM")
+FDS_END=$(fd_count "$WM")
+# Generous bounds above allocator caching: catch runaway per-round growth,
+# not small one-off increases from the first client/frame paths.
+[ $((RSS_END - RSS_START)) -le 65536 ] || fail "resident memory grew $((RSS_END - RSS_START)) KiB over $ROUNDS rounds"
+[ $((FDS_END - FDS_START)) -le 8 ] || fail "open file descriptors grew from $FDS_START to $FDS_END"
 grep -qE "compositor stopped|panic" "$LOG" && fail "compositor failure in log"
-echo "stress: OK ($ROUNDS rounds, $after frames, $((after - before)) while idle)"
+echo "stress: OK ($ROUNDS rounds, $after frames, $((after - before)) while idle, RSS ${RSS_START}->${RSS_END} KiB, fds ${FDS_START}->${FDS_END})"

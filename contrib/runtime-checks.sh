@@ -40,7 +40,22 @@ if command -v xrandr >/dev/null 2>&1; then
     fi
 fi
 
-# 4. suspend: manual. Suspend, wake, then re-run this script; the log must
+# 4. Resource footprint: report current RSS and open descriptors. Compare
+#    before/after a long session; sustained growth indicates a leak.
+rss=$(awk '/^VmRSS:/{print $2}' "/proc/$pid/status" 2>/dev/null)
+fds=$(ls "/proc/$pid/fd" 2>/dev/null | wc -l)
+printf 'INFO  rwm footprint: RSS %s KiB, open fds %s\n' "${rss:-?}" "$fds"
+
+# 5. Multi-monitor inventory, if RandR is present.
+if command -v xrandr >/dev/null 2>&1; then
+    monitors=$(xrandr --listmonitors 2>/dev/null | awk 'NR==1{print $2}')
+    [ -n "$monitors" ] && printf 'INFO  active monitors: %s\n' "$monitors"
+    if [ "${monitors:-0}" -gt 1 ] 2>/dev/null; then
+        pass "multi-monitor layout active; verify one bar per monitor and hotplug"
+    fi
+fi
+
+# 6. suspend: manual. Suspend, wake, then re-run this script; the log must
 #    contain 'system resume detected' and no 'compositor stopped' afterwards.
 log | grep -q "system resume detected" \
     && pass "a resume was detected earlier this boot" \

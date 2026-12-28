@@ -983,3 +983,352 @@ fn resizing_window_does_not_blink() {
     comp.shutdown(&conn);
     client.destroy_window(window).unwrap();
 }
+
+#[test]
+#[ignore = "needs an X server"]
+fn damage_tracking_keeps_precise_regions_and_bounds_overflow() {
+    let (conn, mut comp) = fixture();
+    let first = Area::new(10, 20, 30, 40);
+    let second = Area::new(200, 100, 10, 10);
+    comp.add_damage(first);
+    comp.add_damage(second);
+    // A rectangle already covered by queued damage adds no entry.
+    comp.add_damage(Area::new(15, 25, 2, 2));
+    assert_eq!(comp.damage_rects, vec![first, second]);
+    assert!(comp.dirty);
+    let FrameDamage::Region(rects) = comp.take_damage() else {
+        panic!("expected exact damage regions");
+    };
+    let got: Vec<_> = rects
+        .iter()
+        .map(|r| (r.x, r.y, r.width, r.height))
+        .collect();
+    let want: Vec<_> = [first.rectangle(), second.rectangle()]
+        .iter()
+        .map(|r| (r.x, r.y, r.width, r.height))
+        .collect();
+    assert_eq!(got, want);
+    assert!(comp.damage_area.is_none());
+    assert!(comp.damage_rects.is_empty());
+
+    // Zero-area notifications cannot change any pixel.
+    comp.dirty = false;
+    comp.add_damage(Area::new(10, 10, 0, 15));
+    assert!(!comp.dirty, "zero-area damage scheduled a frame");
+    assert!(comp.damage_area.is_none());
+
+    // Out-of-screen edges are clipped, keeping the visible parts.
+    comp.add_damage(Area::new(-10, -5, 30, 20));
+    comp.add_damage(Area::new(780, 580, 40, 40));
+    let FrameDamage::Region(rects) = comp.take_damage() else {
+        panic!("expected clipped damage regions");
+    };
+    assert_eq!(
+        rects
+            .iter()
+            .map(|r| (r.x, r.y, r.width, r.height))
+            .collect::<Vec<_>>(),
+        vec![(0, 0, 20, 15), (780, 580, 20, 20)]
+    );
+
+    comp.add_damage(Area::new(900, 0, 10, 10));
+    assert!(matches!(comp.take_damage(), FrameDamage::OffScreen));
+
+    // Too many fragments collapse to one bounding box rather than growing
+    // an unbounded rectangle list.
+    comp.damage_area = None;
+    comp.damage_rects.clear();
+    comp.damage_overflow = false;
+    for i in 0..=MAX_DAMAGE_RECTS as i32 {
+        comp.add_damage(Area::new(i * 2, 0, 1, 1));
+    }
+    assert!(comp.damage_overflow);
+    assert!(comp.damage_rects.is_empty());
+    let FrameDamage::Region(rects) = comp.take_damage() else {
+        panic!("expected bounded overflow damage");
+    };
+    assert_eq!(
+        rects
+            .iter()
+            .map(|r| (r.x, r.y, r.width, r.height))
+            .collect::<Vec<_>>(),
+        vec![(0, 0, MAX_DAMAGE_RECTS as u16 * 2 + 1, 1)]
+    );
+    comp.shutdown(&conn);
+}
+
+#[test]
+#[ignore = "needs an X server"]
+fn present_complete_does_not_release_a_buffer_until_idle() {
+    let (conn, mut comp) = fixture();
+    comp.copy_mode = false;
+    comp.policy = PresentPolicy::Flip;
+    comp.damage_everything();
+    comp.present_if_dirty(&conn);
+    let serial = comp.pending_serial.expect("frame was not submitted");
+    let used = (0..2)
+        .find(|&index| comp.buffers[index].serial == serial)
+        .expect("submitted buffer");
+    let other = 1 - used;
+    let pixmap = comp.buffers[used].pixmap;
+    assert!(comp.buffers[used].in_use);
+
+    comp.observe(
+        &conn,
+        &Event::PresentCompleteNotify(present_proto::CompleteNotifyEvent {
+            serial,
+            kind: present_proto::CompleteKind::PIXMAP,
+            mode: present_proto::CompleteMode::FLIP,
+            ..Default::default()
+        }),
+    );
+    assert!(comp.pending_serial.is_none(), "completion was not observed");
+    assert!(
+        comp.buffers[used].in_use,
+        "CompleteNotify released a buffer Present may still read"
+    );
+
+    // With both buffers marked busy, no new frame may reuse either pixmap.
+    comp.buffers[other].in_use = true;
+    comp.add_damage(Area::new(30, 30, 20, 20));
+    let before = comp.serial;
+    comp.present_if_dirty(&conn);
+    assert_eq!(comp.serial, before, "a busy buffer was reused");
+    assert!(comp.pending_serial.is_none());
+
+    comp.observe(
+        &conn,
+        &Event::PresentIdleNotify(present_proto::IdleNotifyEvent {
+            pixmap,
+            ..Default::default()
+        }),
+    );
+    assert!(!comp.buffers[used].in_use, "IdleNotify did not free buffer");
+    comp.present_if_dirty(&conn);
+    assert!(comp.pending_serial.is_some(), "free buffer not presented");
+    assert!(comp.serial > before);
+    assert!(comp.buffers[used].in_use);
+    comp.shutdown(&conn);
+}
+
+#[test]
+#[ignore = "needs an X server"]
+fn copy_mode_waits_for_idle_before_reusing_persistent_buffer() {
+    let (conn, mut comp) = fixture();
+    comp.policy = PresentPolicy::DamageCopy;
+    comp.add_damage(Area::new(20, 20, 80, 60));
+    comp.present_if_dirty(&conn);
+    let index = comp.copy_buffer.expect("copy buffer selected");
+    let serial = comp.pending_serial.expect("copy frame not submitted");
+    let pixmap = comp.buffers[index].pixmap;
+    assert!(comp.buffers[index].in_use);
+
+    comp.observe(
+        &conn,
+        &Event::PresentCompleteNotify(present_proto::CompleteNotifyEvent {
+            serial,
+            kind: present_proto::CompleteKind::PIXMAP,
+            mode: present_proto::CompleteMode::COPY,
+            ..Default::default()
+        }),
+    );
+    assert!(comp.pending_serial.is_none());
+    assert!(
+        comp.buffers[index].in_use,
+        "copy buffer released before IdleNotify"
+    );
+
+    comp.add_damage(Area::new(60, 60, 30, 30));
+    let before = comp.serial;
+    comp.present_if_dirty(&conn);
+    assert_eq!(comp.serial, before, "busy copy buffer was reused");
+    assert!(comp.pending_serial.is_none());
+
+    comp.observe(
+        &conn,
+        &Event::PresentIdleNotify(present_proto::IdleNotifyEvent {
+            pixmap,
+            ..Default::default()
+        }),
+    );
+    assert!(!comp.buffers[index].in_use);
+    comp.present_if_dirty(&conn);
+    assert!(comp.pending_serial.is_some());
+    assert!(comp.serial > before);
+    comp.shutdown(&conn);
+}
+
+#[test]
+#[ignore = "needs an X server"]
+fn repeated_resizes_leave_no_stale_pixels() {
+    use x11rb::protocol::xproto::{ConfigureWindowAux, CreateGCAux};
+    const WINDOW: u32 = 0x00_80_40;
+    for copy_mode in [true, false] {
+        let (conn, mut comp) = fixture();
+        let (client, _) = x11rb::connect(None).unwrap();
+        let root = comp.root;
+        watch_root(&conn, root);
+        comp.copy_mode = copy_mode;
+        comp.policy = if copy_mode {
+            PresentPolicy::DamageCopy
+        } else {
+            PresentPolicy::Flip
+        };
+        let window = client.generate_id().unwrap();
+        client
+            .create_window(
+                x11rb::COPY_DEPTH_FROM_PARENT,
+                window,
+                root,
+                40,
+                50,
+                180,
+                140,
+                0,
+                WindowClass::INPUT_OUTPUT,
+                x11rb::COPY_FROM_PARENT,
+                &CreateWindowAux::new().background_pixel(WINDOW),
+            )
+            .unwrap();
+        client.map_window(window).unwrap();
+        let gc = client.generate_id().unwrap();
+        client
+            .create_gc(gc, window, &CreateGCAux::new().foreground(WINDOW))
+            .unwrap();
+        client.get_input_focus().unwrap().reply().unwrap();
+        let windows = vec![TestWindow {
+            id: window,
+            color: WINDOW,
+            mapped: true,
+        }];
+        comp.sync_needed = true;
+        comp.damage_everything();
+        pump(&conn, &mut comp);
+        check_screen(&conn, root, &windows, "initial");
+
+        // Grow, shrink and move across the screen. Repaint after each size as
+        // a toolkit would once it receives ConfigureNotify.
+        let steps: [(i32, i32, u32, u32); 5] = [
+            (60, 70, 320, 220),
+            (200, 30, 100, 260),
+            (20, 150, 380, 300),
+            (300, 200, 90, 80),
+            (120, 90, 250, 180),
+        ];
+        for (step, &(x, y, w, h)) in steps.iter().enumerate() {
+            let aux = ConfigureWindowAux::new().x(x).y(y).width(w).height(h);
+            client.configure_window(window, &aux).unwrap();
+            let (w16, h16) = (u16::try_from(w).unwrap(), u16::try_from(h).unwrap());
+            comp.resize_window(&conn, window, w16, h16, 0);
+            draw(&client, window, gc, w16, h16);
+            pump(&conn, &mut comp);
+            check_screen(&conn, root, &windows, &format!("resize step {step}"));
+        }
+
+        // A burst of intermediate sizes with only the final redraw: no old
+        // extent may survive after the client settles.
+        let burst: [(i32, i32, u32, u32); 4] = [
+            (10, 10, 300, 250),
+            (250, 180, 180, 120),
+            (40, 260, 360, 280),
+            (180, 80, 130, 210),
+        ];
+        for &(x, y, w, h) in &burst {
+            let aux = ConfigureWindowAux::new().x(x).y(y).width(w).height(h);
+            client.configure_window(window, &aux).unwrap();
+            let (w16, h16) = (u16::try_from(w).unwrap(), u16::try_from(h).unwrap());
+            comp.resize_window(&conn, window, w16, h16, 0);
+        }
+        draw(&client, window, gc, 130, 210);
+        pump(&conn, &mut comp);
+        check_screen(&conn, root, &windows, "resize burst");
+
+        comp.shutdown(&conn);
+        client.destroy_window(window).unwrap();
+    }
+}
+
+#[test]
+#[ignore = "needs an X server"]
+fn window_destroyed_while_present_is_pending_does_not_wedge_compositor() {
+    const WINDOW: u32 = 0x00_80_40;
+    const SURVIVOR: u32 = 0x40_00_80;
+    for copy_mode in [true, false] {
+        let (conn, mut comp) = fixture();
+        let (client, _) = x11rb::connect(None).unwrap();
+        let root = comp.root;
+        watch_root(&conn, root);
+        comp.copy_mode = copy_mode;
+        comp.policy = if copy_mode {
+            PresentPolicy::DamageCopy
+        } else {
+            PresentPolicy::Flip
+        };
+        let baseline = pixel(&conn, root, 150, 150);
+        let window = client.generate_id().unwrap();
+        client
+            .create_window(
+                x11rb::COPY_DEPTH_FROM_PARENT,
+                window,
+                root,
+                80,
+                80,
+                200,
+                120,
+                0,
+                WindowClass::INPUT_OUTPUT,
+                x11rb::COPY_FROM_PARENT,
+                &CreateWindowAux::new().background_pixel(WINDOW),
+            )
+            .unwrap();
+        client.map_window(window).unwrap();
+        client.get_input_focus().unwrap().reply().unwrap();
+        comp.sync_needed = true;
+        comp.damage_everything();
+        pump(&conn, &mut comp);
+        assert_eq!(pixel(&conn, root, 150, 150), WINDOW);
+
+        // Submit a frame, then destroy its window before the server's
+        // Complete/Idle notifications for it are processed.
+        comp.damage_everything();
+        comp.present_if_dirty(&conn);
+        assert!(
+            comp.pending_serial.is_some(),
+            "test did not leave a frame pending (copy_mode={copy_mode})"
+        );
+        client.destroy_window(window).unwrap();
+        client.get_input_focus().unwrap().reply().unwrap();
+        pump(&conn, &mut comp);
+        assert_eq!(
+            pixel(&conn, root, 150, 150),
+            baseline,
+            "destroyed window left pixels behind (copy_mode={copy_mode})"
+        );
+        assert!(comp.is_active(), "compositor died after destroy");
+
+        // The pipeline must still present later frames normally.
+        let survivor = client.generate_id().unwrap();
+        client
+            .create_window(
+                x11rb::COPY_DEPTH_FROM_PARENT,
+                survivor,
+                root,
+                100,
+                100,
+                120,
+                90,
+                0,
+                WindowClass::INPUT_OUTPUT,
+                x11rb::COPY_FROM_PARENT,
+                &CreateWindowAux::new().background_pixel(SURVIVOR),
+            )
+            .unwrap();
+        client.map_window(survivor).unwrap();
+        client.get_input_focus().unwrap().reply().unwrap();
+        comp.damage_everything();
+        pump(&conn, &mut comp);
+        assert_eq!(pixel(&conn, root, 150, 150), SURVIVOR);
+        comp.shutdown(&conn);
+        client.destroy_window(survivor).unwrap();
+    }
+}

@@ -192,3 +192,56 @@ fn randr_rects_keep_negative_offsets_and_drop_empty() {
         ]
     );
 }
+
+#[test]
+fn idle_poll_timeout_always_allows_resume_checks() {
+    // With no popup or compositor deadline the loop still wakes once a second
+    // so a resumed session is detected without waiting for an X event.
+    assert_eq!(
+        super::idle_wait_timeout(false, None),
+        super::RESUME_CHECK_INTERVAL
+    );
+    assert_eq!(
+        super::idle_wait_timeout(true, None),
+        super::CHILD_CLEANUP_INTERVAL
+    );
+    // The earliest wake-up wins among popup cleanup, compositor deadlines,
+    // and the resume-check bound.
+    assert_eq!(
+        super::idle_wait_timeout(true, Some(Duration::from_millis(40))),
+        Duration::from_millis(40)
+    );
+    assert_eq!(
+        super::idle_wait_timeout(false, Some(Duration::from_secs(5))),
+        super::RESUME_CHECK_INTERVAL
+    );
+    assert_eq!(
+        super::idle_wait_timeout(true, Some(Duration::from_millis(10))),
+        Duration::from_millis(10)
+    );
+}
+
+#[test]
+fn idle_poll_timeout_is_representable_as_timespec() {
+    let ts = super::timespec_from_duration(Duration::new(1, 250_000_000));
+    assert_eq!((ts.tv_sec, ts.tv_nsec), (1, 250_000_000));
+    let max = super::timespec_from_duration(Duration::from_secs(u64::MAX));
+    assert_eq!(max.tv_sec, i64::MAX as _);
+    assert_eq!(max.tv_nsec, 0);
+}
+
+#[test]
+fn x11_io_failures_are_connection_loss_not_protocol_errors() {
+    let io = std::io::Error::new(
+        std::io::ErrorKind::UnexpectedEof,
+        "The X11 server closed the connection",
+    );
+    let lost = anyhow::Error::new(x11rb::errors::ConnectionError::IoError(io))
+        .context("talking to the X server");
+    assert!(super::is_connection_loss(&lost));
+    let protocol = x11rb::errors::ConnectionError::UnsupportedExtension;
+    assert!(!super::is_connection_loss(&anyhow::Error::new(protocol)));
+    assert!(!super::is_connection_loss(&anyhow::anyhow!(
+        "unrelated failure"
+    )));
+}

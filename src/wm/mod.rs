@@ -47,12 +47,49 @@ fn next_compositor_backoff(current: Duration) -> Duration {
     (current * 2).min(COMPOSITOR_RETRY_MAX)
 }
 
+/// Whether an event-loop error means the X11 connection itself is unusable.
+/// That is a normal end for a window manager (the server or session ended),
+/// not an in-process fault worth printing as a crash or restarting over.
+fn is_connection_loss(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        matches!(
+            cause.downcast_ref::<x11rb::errors::ConnectionError>(),
+            Some(
+                x11rb::errors::ConnectionError::IoError(_)
+                    | x11rb::errors::ConnectionError::UnknownError
+            )
+        )
+    })
+}
+
 /// Maximum idle time between child-state checks while a popup is alive.
 /// The X11 socket is polled by the kernel, so this timeout does not spin a CPU.
-const CHILD_CLEANUP_INTERVAL: Timespec = Timespec {
-    tv_sec: 0,
-    tv_nsec: 250_000_000,
-};
+const CHILD_CLEANUP_INTERVAL: Duration = Duration::from_millis(250);
+
+/// Even on a completely idle desktop with no popup or compositor timer, wake
+/// this often so post-resume recovery cannot wait forever for an X event.
+const RESUME_CHECK_INTERVAL: Duration = Duration::from_secs(1);
+
+/// How long the idle X11 poll may sleep before the event loop checks child
+/// exit, compositor deadlines, and suspend/resume state again.
+fn idle_wait_timeout(popup_active: bool, compositor_wake: Option<Duration>) -> Duration {
+    let mut wake = RESUME_CHECK_INTERVAL;
+    if popup_active {
+        wake = wake.min(CHILD_CLEANUP_INTERVAL);
+    }
+    if let Some(compositor_wake) = compositor_wake {
+        wake = wake.min(compositor_wake);
+    }
+    wake
+}
+
+/// Convert a bounded poll timeout to the `timespec` expected by `poll(2)`.
+fn timespec_from_duration(duration: Duration) -> Timespec {
+    Timespec {
+        tv_sec: duration.as_secs().min(i64::MAX as u64) as _,
+        tv_nsec: duration.subsec_nanos() as _,
+    }
+}
 
 /// X11 borders on 32-bit ARGB clients use the high byte as alpha. Configured
 /// colours are plain RGB with alpha 0, which makes Chromium's border invisible
@@ -393,10 +430,16 @@ impl Wm {
         while self.running {
             // One bad event must not kill the session: catch any panic in
             // this step, log it, drop the event and keep the loop alive.
-            // Real connection errors still propagate and end the session.
+            // Losing the X connection is a normal exit; other errors surface.
             match crate::util::catch_panic(|| self.run_one_step()) {
                 Ok(Ok(())) => {}
-                Ok(Err(error)) => return Err(error),
+                Ok(Err(error)) => {
+                    if is_connection_loss(&error) {
+                        tracing::warn!(error = %error, "X11 connection lost; exiting");
+                        return Ok(());
+                    }
+                    return Err(error);
+                }
                 Err(payload) => {
                     tracing::error!(
                         panic = %crate::util::panic_message(&*payload),
@@ -480,9 +523,12 @@ impl Wm {
         Ok(())
     }
 
-    /// Wait for an X event while still checking the popup's lifecycle during
-    /// idle periods. `poll(2)` sleeps in the kernel until X11 is readable or
-    /// the 250 ms cleanup deadline expires; there is no userspace busy loop.
+    /// Wait for an X event while still checking the popup's lifecycle,
+    /// compositor watchdog deadlines and suspend/resume state during idle
+    /// periods. `poll(2)` sleeps in the kernel until X11 is readable or the
+    /// earliest deadline expires; there is no userspace busy loop. Even with
+    /// no popup or compositor timer, the bounded resume interval guarantees a
+    /// resumed desktop recovers without waiting for an unrelated X event.
     fn next_event(&mut self) -> Result<Event> {
         loop {
             // Drain x11rb's userspace queue before sleeping. In particular,
@@ -498,28 +544,8 @@ impl Wm {
             .into_iter()
             .flatten()
             .min();
-            if self.popup_child.is_none() && settle.is_none() {
-                return Ok(self.conn.wait_for_event()?);
-            }
-            // A resized window gets a few timed repaints; the sleep ends at
-            // the earlier of that deadline and the popup cleanup interval.
-            let mut wake = if self.popup_child.is_some() {
-                CHILD_CLEANUP_INTERVAL
-            } else {
-                Timespec {
-                    tv_sec: 3600,
-                    tv_nsec: 0,
-                }
-            };
-            if let Some(settle) = settle {
-                let timer = Timespec {
-                    tv_sec: settle.as_secs() as _,
-                    tv_nsec: settle.subsec_nanos() as _,
-                };
-                if (timer.tv_sec, timer.tv_nsec) < (wake.tv_sec, wake.tv_nsec) {
-                    wake = timer;
-                }
-            }
+            let wake =
+                timespec_from_duration(idle_wait_timeout(self.popup_child.is_some(), settle));
             let mut fds = [PollFd::new(self.conn.stream(), PollFlags::IN)];
             loop {
                 match poll(&mut fds, Some(&wake)) {
@@ -528,8 +554,9 @@ impl Wm {
                     Err(error) => return Err(error.into()),
                 }
             }
-            // A timeout is a normal wake-up: try_wait() performs waitpid(WNOHANG)
-            // and reaps an exited child without blocking the X11 event loop.
+            // A timeout is a normal wake-up: check suspend/resume, reap an
+            // exited popup child with waitpid(WNOHANG), and service any
+            // compositor deadlines without blocking the X11 event loop.
             self.check_for_resume();
             self.poll_popup_child();
             self.present_compositor();
@@ -538,7 +565,8 @@ impl Wm {
     }
 
     /// Check the popup at each event-loop wake-up. During idle periods the
-    /// timed X11 descriptor poll bounds detection latency to 250 ms.
+    /// timed X11 descriptor poll bounds detection latency to 250 ms while a
+    /// popup is alive.
     fn poll_popup_child(&mut self) {
         let Some((_, child)) = self.popup_child.as_mut() else {
             return;

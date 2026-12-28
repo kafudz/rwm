@@ -140,4 +140,93 @@ the screen. `Mod+arrows` focuses by direction, and `Mod+Tab` / `Mod+Shift+Tab` c
 workspaces. The calendar popup shows the current time above the month grid
 and makes no network requests.
 
+
+## Limitations
+
+- X11 only. There is no Wayland backend, and rwm expects one X screen; RandR
+  outputs are mapped to monitor areas, but driver-specific multi-GPU/PRIME
+  behaviour and exotic Xinerama setups are not part of the automated suite.
+- The built-in compositor is intentionally small: drop shadows, fade-in and
+  `_NET_WM_WINDOW_OPACITY`, with no blur, rounded corners or animation
+  framework. Page flips require exactly one active CRTC rectangle matching the
+  screen; mirrored outputs, multiple monitors, Xvfb and some drivers fall back
+  to damage-copy presentation, which may tear on large updates. A stuck
+  Present path is detected and rebuilt with back-off, while direct rendering
+  keeps the session usable in the meantime.
+- Configuration is compiled in. There is no runtime config file, no plugin ABI
+  and no scripting layer; changing bindings, colours, fonts, rules or layouts
+  means rebuilding and restarting (`Mod+Shift+r`).
+- Popups, the launcher, calendar and status modules are separate invocations
+  of the same binary. Optional status features depend on the external tools
+  listed above; missing tools hide their own section rather than installing a
+  replacement.
+- The built-in locker authenticates through PAM (`/etc/pam.d/rwm`, installed
+  from `contrib/pam.d/rwm`) and has no multi-display or remote-session support.
+- Xvfb CI cannot reproduce physical page flips, GPU VSync behaviour, real
+  suspend/resume or hotplug of real monitors. Those checks remain part of
+  live-session validation before a stable release, as do real package
+  install/upgrade tests.
+
+## Recovery and troubleshooting
+
+- **Restart in place:** `Mod+Shift+r` re-executes the installed binary, restores
+  hidden windows and keeps workspaces and clients. **Quit:** `Mod+Shift+q`.
+- **Screen corruption or compositor faults:** restart with
+  `RWM_NO_COMPOSITOR=1` to run direct-rendering only, or `RWM_NO_UNREDIRECT=1`
+  to disable fullscreen unredirect. `RWM_PRESENT_MODE=copy` (also
+  `damage-copy`) forces damage-copy presentation and `RWM_PRESENT_MODE=flip`
+  requests page flips; leave it unset for automatic selection. These are
+  diagnostic environment variables, not a configuration system.
+- **After suspend/resume:** rwm detects a boot-time clock jump, rebuilds the
+  compositor, refreshes monitor geometry, status and systray, and retries a
+  failed rebuild with back-off. The event loop wakes at least once a second
+  even on a completely idle desktop, so recovery does not wait for an unrelated
+  X event. If the screen still looks stale, trigger `Mod+Shift+r`; if the X
+  connection itself was lost, rwm exits cleanly after logging the loss instead
+  of busy-looping and the display/session manager ends the session.
+- **Diagnostics:** run `RUST_LOG=rwm=debug rwm` (or inspect `journalctl --user`
+  under systemd) and `contrib/runtime-checks.sh` inside the live session. The
+  script reports zombies, resize/compositor health, RandR re-apply, memory/FD
+  footprint, monitor count and resume detection without modifying the session.
+- Malformed or oversized X properties, unexpected client messages and invalid
+  X events are ignored or bounded; a panic in one event-loop step is logged and
+  three within a minute trigger an in-place restart. Keep the log from such a
+  restart when reporting a defect.
+
+## Validation
+
+Local validation before tagging a release:
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked --all-targets
+xvfb-run -a -s "-noreset -screen 0 800x600x24" \
+  cargo test --locked --lib x_tests -- --ignored --test-threads=1
+cargo build --locked --release
+./contrib/smoke-test.sh ./target/release/rwm \
+  ./target/release/examples/tray-client ./target/release/examples/smoke-client
+./contrib/stress-test.sh ./target/release/rwm \
+  ./target/release/examples/smoke-client
+```
+
+CI runs formatting, clippy, unit/property tests, the Xvfb compositor
+regressions above (damage tracking, Present buffer ownership, repeated resize
+and destruction-during-presentation), dependency audit, smoke and release
+builds. `contrib/stress-test.sh` adds monitor/tag/drag churn, idle frame-rate
+checking and resident-memory/FD growth bounds.
+
+Live-session validation is still required for release candidates:
+
+1. Install/upgrade the Arch package (`packaging/local` while developing,
+   `packaging/release` from a tag) and verify `rwm --version`, the session
+   desktop entry, PAM locker and default wallpaper lookup.
+2. Exercise multi-monitor hotplug/mirroring, suspend/resume, lock/unlock, and
+   at least one browser, terminal, video player, Electron/Chromium app and
+   GL application (resizing, fullscreen/unredirect, popups).
+3. Run `contrib/runtime-checks.sh` before and after extended daily use, and
+   compare the reported RSS/open-FD values. No known release-blocking defect
+   should remain; document any hardware-specific limitation in the release
+   notes.
+
 MIT licence.

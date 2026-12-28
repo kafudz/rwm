@@ -55,6 +55,22 @@ jobs:
       - if: always()
         run: userdel -r lockertest || true
 
+  compositor:
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    needs: clippy
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      # Xvfb provides the real Composite/Damage/Render/Present X server used
+      # by the ignored compositor regressions. Rust and PAM/clang are needed
+      # to compile the crate and its tests.
+      - run: pacman -Syu --noconfirm --needed rust xorg-server-xvfb pam clang
+      - name: Xvfb compositor regression tests
+        run: >-
+          timeout 15m xvfb-run -a -s "-noreset -screen 0 800x600x24"
+          cargo test --locked --lib x_tests -- --ignored --test-threads=1
+
   msrv:
     runs-on: ubuntu-latest
     container: rust:1.82-slim
