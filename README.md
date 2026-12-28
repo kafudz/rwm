@@ -108,12 +108,15 @@ short-lived child, so no external menu/dmenu binary is required:
   `.desktop` applications.
 - **Calendar** (click the clock): month grid under the local time/date.
   Makes no network requests.
-- **Network** (click the network icon): connections and Wi-Fi, plus a
-  Bluetooth section and a connection-editor button.
+- **Network** (click the network icon or connection name): connections and
+  Wi-Fi, plus a Bluetooth section and a connection-editor button. The bar
+  status shows the active Wi-Fi/ethernet connection name next to its icon.
 - **Volume** (click the volume icon or its percentage): output device and
   volume controls.
-- **System** (click the battery icon or its percentage, or the right-edge
-  power button): brightness, battery state, and lock/power actions.
+- **System** (click the battery icon or its percentage): brightness and
+  battery state.
+- **Power** (click the right-edge power button): lock, log out, reboot, and
+  shut down.
 
 ## Configure
 

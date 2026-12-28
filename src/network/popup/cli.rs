@@ -11,6 +11,7 @@ pub fn parse_cli(args: &[String]) -> Option<Result<(PopupMode, CalendarInvocatio
         "--network" => PopupMode::Network,
         "--volume" => PopupMode::Volume,
         "--system" => PopupMode::System,
+        "--power" => PopupMode::Power,
         _ => return None,
     };
     Some(parse_args(&args[1..]).map(|invocation| (mode, invocation)))

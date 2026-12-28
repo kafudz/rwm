@@ -43,7 +43,7 @@ fn main() -> Result<()> {
     if let Some(invocation) = calendar::parse_cli(&args) {
         return calendar::run(invocation?);
     }
-    // Network (with Bluetooth), volume and battery (with brightness and power) each get their own popup.
+    // Network (with Bluetooth), volume, battery/system and power each get their own popup.
     if let Some(parsed) = network::parse_cli(&args) {
         let (mode, invocation) = parsed?;
         rwm::dpi::init();

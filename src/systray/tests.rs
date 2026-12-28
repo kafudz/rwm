@@ -35,9 +35,10 @@ fn client_message_layout() {
 
 #[test]
 fn tray_width_includes_trailing_spacing_and_skips_inactive_icons() {
-    let config = &crate::config::DEFAULT_CONFIG;
+    let mut config = crate::config::DEFAULT_CONFIG;
+    config.systray_centered = true;
     let tray = tray(vec![icon(2, true), icon(3, false)]);
-    assert_eq!(tray.width(config), config.systray_spacing + 16);
+    assert_eq!(tray.width(&config), config.systray_spacing + 16);
 }
 
 #[test]
@@ -46,6 +47,7 @@ fn centered_tray_gap_is_measured_to_first_icon_and_keeps_internal_spacing() {
     // Isolate the centered-clock mode: the default config also enables
     // after-Caps placement, which independently suppresses leading inset.
     config.systray_after_caps_lock = false;
+    config.systray_centered = true;
     let two_icons = tray(vec![icon(2, true), icon(3, true)]);
 
     assert_eq!(tray_leading_spacing(&config), 0);
@@ -102,6 +104,7 @@ fn tray_metrics_scale_with_dpi_and_respect_bar_height() {
 fn tray_follows_the_centered_clock_and_stays_before_status_controls() {
     let mut config = crate::config::DEFAULT_CONFIG;
     config.systray_after_caps_lock = false;
+    config.systray_centered = true;
     let mon = Rect::new(0, 0, 1920, 32);
     assert_eq!(
         tray_x(mon, 64, 40, Some(1200), None, Some(1020), &config),
@@ -137,6 +140,7 @@ fn centered_tray_stays_before_the_launcher_control_cluster() {
 fn tray_is_hidden_instead_of_overlapping_when_clock_interval_is_too_narrow() {
     let mut config = crate::config::DEFAULT_CONFIG;
     config.systray_after_caps_lock = false;
+    config.systray_centered = true;
     let mon = Rect::new(0, 0, 1920, 32);
     assert_eq!(
         tray_x(mon, 150, 40, Some(1030), None, Some(1020), &config),
@@ -162,6 +166,21 @@ fn tray_is_placed_immediately_after_caps_lock_anchor() {
         tray_x(offset_monitor, 64, 40, None, Some(800), None, &config),
         Some(910)
     );
+}
+
+#[test]
+fn default_tray_sits_immediately_left_of_the_status_cluster() {
+    let config = &crate::config::DEFAULT_CONFIG;
+    assert!(!config.systray_centered);
+    assert!(config.systray_before_network);
+    let mon = Rect::new(0, 0, 1920, 32);
+    let network_left = 1500;
+    let total = 64;
+    let gap = config.systray_network_gap as i32;
+    let x = tray_x(mon, total, 0, Some(network_left), None, None, config)
+        .expect("default tray placement");
+    assert_eq!(x, network_left - total as i32 - gap);
+    assert!(x < network_left);
 }
 
 #[test]
@@ -198,6 +217,7 @@ fn tray_stays_at_the_far_right_when_before_network_is_disabled() {
 fn centered_tray_never_overlaps_clock_or_controls_across_layouts() {
     let mut config = crate::config::DEFAULT_CONFIG;
     config.systray_after_caps_lock = false;
+    config.systray_centered = true;
     let gap = config.systray_network_gap as i32;
     for mon_w in [800i32, 1280, 1600, 1920, 2560] {
         let mon = Rect::new(0, 0, mon_w as u32, 32);

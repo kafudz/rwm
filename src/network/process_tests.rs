@@ -42,12 +42,12 @@ fn bar_status_items_include_volume_battery_percentages_and_power() {
         muted: false,
     };
     let label = volume_status_label(volume);
-    assert_eq!(label, format!("{}42%", volume_icon(volume)));
+    assert_eq!(label, format!("{} 42%", volume_icon(volume)));
     assert_eq!(status_label_kind(&label), Some(StatusIcon::Volume));
 
     let battery = parse_battery("73", "Charging").expect("battery");
     let label = battery_status_label(battery);
-    assert_eq!(label, format!("{}73%", battery_icon(battery)));
+    assert_eq!(label, format!("{} 73%", battery_icon(battery)));
     assert_eq!(status_label_kind(&label), Some(StatusIcon::Battery));
 
     // Every battery icon variant and the muted volume icon keep their popup.
@@ -57,15 +57,15 @@ fn bar_status_items_include_volume_battery_percentages_and_power() {
         .chain([&BATTERY_FULL, &BATTERY_CHARGING_FULL])
     {
         assert_eq!(
-            status_label_kind(&format!("{icon}100%")),
+            status_label_kind(&format!("{icon} 100%")),
             Some(StatusIcon::Battery)
         );
     }
     assert_eq!(
-        status_label_kind(&format!("{}0%", ICON_VOL_OFF)),
+        status_label_kind(&format!("{} 0%", ICON_VOL_OFF)),
         Some(StatusIcon::Volume)
     );
-    // The right-edge power button opens the system popup on its own cell.
+    // The right-edge power button opens the power popup on its own cell.
     assert_eq!(status_label_kind(ICON_POWER), Some(StatusIcon::Power));
 }
 
@@ -294,4 +294,81 @@ fn bordered_box_survives_tiny_sizes() {
     // A 3 px box has a 1 px outline around a single face pixel.
     assert_eq!(px[(w + 1) as usize], 2);
     assert_eq!(px[(2 * w + 2) as usize], 1);
+}
+
+#[test]
+fn connection_status_includes_the_active_connection_name() {
+    use super::*;
+    let devices =
+        parse_devices("wlan0:wifi:connected:Home Network\neth0:ethernet:connected:Wired Office\n");
+    assert_eq!(summarize(&devices), ICON_WIFI);
+    assert_eq!(
+        summarize_connection(&devices),
+        (ICON_WIFI, Some("Home Network".to_owned()))
+    );
+    assert_eq!(
+        status_label_kind(&format!("{} Home Network", ICON_WIFI)),
+        Some(StatusIcon::Network)
+    );
+
+    let wired = parse_devices("wlan0:wifi:disconnected:\neth0:ethernet:connected:Wired Office\n");
+    assert_eq!(summarize(&wired), ICON_WIRED);
+    assert_eq!(
+        summarize_connection(&wired),
+        (ICON_WIRED, Some("Wired Office".to_owned()))
+    );
+
+    let offline = parse_devices("wlan0:wifi:disconnected:\neth0:ethernet:unavailable:\n");
+    assert_eq!(summarize_connection(&offline), (ICON_OFFLINE, None));
+
+    let connecting = parse_devices("wlan0:wifi:connecting:Home Network\n");
+    assert_eq!(summarize_connection(&connecting), (ICON_CONNECTING, None));
+
+    let unnamed = parse_devices("eth0:ethernet:connected:\n");
+    assert_eq!(summarize_connection(&unnamed), (ICON_WIRED, None));
+}
+
+#[test]
+fn connection_names_are_sanitized_and_bounded_for_the_bar() {
+    use super::*;
+    assert_eq!(display_connection_name(""), None);
+    assert_eq!(display_connection_name("   "), None);
+    assert_eq!(display_connection_name("--"), None);
+    assert_eq!(
+        display_connection_name("  Home\tNetwork\n5G  "),
+        Some("Home Network 5G".to_owned())
+    );
+    assert_eq!(
+        display_connection_name("Office\u{1f}Fiber\u{7f}Net"),
+        Some("Office Fiber Net".to_owned())
+    );
+    let long = display_connection_name(&"x".repeat(80)).expect("long name");
+    assert_eq!(long.chars().count(), 32);
+    assert!(long.ends_with("..."));
+    assert!(!long.chars().any(|c| c == STATUS_LABEL_SEP));
+}
+
+#[test]
+fn status_labels_preserve_spaces_inside_one_composite_label() {
+    use super::*;
+    let text = format!(
+        "{} Home Network{}{} 42%{}{} 73%{}{}",
+        ICON_WIFI,
+        STATUS_LABEL_SEP,
+        ICON_VOL_MID,
+        STATUS_LABEL_SEP,
+        BATTERY_FULL,
+        STATUS_LABEL_SEP,
+        ICON_POWER,
+    );
+    let labels: Vec<&str> = status_labels(&text).collect();
+    assert_eq!(labels.len(), 4);
+    assert_eq!(labels[0], format!("{} Home Network", ICON_WIFI));
+    assert_eq!(labels[1], format!("{} 42%", ICON_VOL_MID));
+    assert_eq!(labels[2], format!("{} 73%", BATTERY_FULL));
+    assert_eq!(labels[3], ICON_POWER);
+    assert_eq!(
+        status_labels("WIFI VOL PWR").collect::<Vec<_>>(),
+        vec!["WIFI", "VOL", "PWR"]
+    );
 }

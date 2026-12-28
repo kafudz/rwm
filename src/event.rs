@@ -534,9 +534,9 @@ fn handle_button(
                 });
             } else {
                 // Use the exact shared centre-group geometry from the
-                // renderer. Caps Lock, clock and tray are balanced together,
-                // so the clock hitbox follows the group when its widths
-                // change between redraws.
+                // renderer. Caps Lock and clock (and the tray when centred)
+                // are balanced together, so the clock hitbox follows the
+                // group when its widths change between redraws.
                 let span = wm
                     .center_module_layout_for_monitor(idx)
                     .map(|layout| layout.clock_span)

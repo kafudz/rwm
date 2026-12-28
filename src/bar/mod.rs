@@ -38,17 +38,17 @@ use crate::modules::{
     layout_modules_with_priority_and_centering, Alignment, ModulePlacement, ModuleValue,
 };
 use crate::monitor::Monitor;
-use crate::network::{status_label_foreground, status_label_kind, StatusIcon};
+use crate::network::{status_label_foreground, status_label_kind, status_labels, StatusIcon};
 use crate::present;
 use crate::util::Rect;
 
 /// Split a status item into its optional leading icon glyph (a private-use
 /// code point) and any text drawn beside it. Composite items such as
-/// `<volume icon>50%` stay one token, and therefore one click target, while
-/// drawing the icon and percentage with their own metrics.
+/// `<volume icon> 50%` stay one status label, and therefore one click
+/// target, while drawing the icon and value with their own metrics.
 fn status_label_parts(label: &str) -> (Option<char>, &str) {
     match label.chars().next() {
-        Some(glyph) if glyph >= '\u{e000}' => (Some(glyph), &label[glyph.len_utf8()..]),
+        Some(glyph) if glyph >= '\u{e000}' => (Some(glyph), label[glyph.len_utf8()..].trim_start()),
         _ => (None, label),
     }
 }
@@ -62,7 +62,8 @@ pub const MODULE_GAP: u32 = 5;
 
 /// Horizontal inset inside each textual status control at 96 DPI.
 const STATUS_LABEL_PAD_X: u32 = 5;
-/// Space between a status icon and its trailing value (for example `50%`).
+/// Minimum space between a status icon and its trailing value (for example
+/// `50%`); the rendered gap grows to at least one font space.
 const STATUS_ICON_TEXT_GAP: u32 = 2;
 /// Spacing between adjacent textual status controls at 96 DPI.
 const STATUS_LABEL_GAP: u32 = 8;
@@ -538,15 +539,21 @@ impl Bar {
         )
     }
 
+    fn status_icon_text_gap(&self) -> u32 {
+        self.status_font()
+            .text_width(" ")
+            .max(self.scaled_px(STATUS_ICON_TEXT_GAP))
+    }
+
     /// Width of one status item: an icon takes the same cell as the other bar
-    /// icons, text its measured width, and a composite item adds a small gap
-    /// plus the measured value text.
+    /// icons, text its measured width, and a composite item adds at least one
+    /// font space plus the measured value text.
     pub(crate) fn status_item_width(&self, label: &str) -> u32 {
         match status_label_parts(label) {
             (Some(_), "") => self.clock_icon_size(),
             (Some(_), value) => self
                 .clock_icon_size()
-                .saturating_add(self.scaled_px(STATUS_ICON_TEXT_GAP))
+                .saturating_add(self.status_icon_text_gap())
                 .saturating_add(self.status_font().text_width(value)),
             (None, text) => self.status_font().text_width(text),
         }
@@ -564,7 +571,7 @@ impl Bar {
         let gap = self.status_label_gap();
         let font = self.status_font();
         let mut cx = x.saturating_add(self.status_label_left_pad() as i32);
-        for label in text.split_whitespace() {
+        for label in status_labels(text) {
             let label_width = self.status_item_width(label);
             let cell_width = label_width.saturating_add(pad_x.saturating_mul(2));
             match status_label_parts(label) {
@@ -578,11 +585,11 @@ impl Bar {
                         status_label_foreground(label, icon_fg),
                     );
                     if !value.is_empty() {
-                        let text_x = left
-                            .saturating_add(icon_size.min(i32::MAX as u32) as i32)
-                            .saturating_add(
-                                self.scaled_px(STATUS_ICON_TEXT_GAP).min(i32::MAX as u32) as i32,
-                            );
+                        let text_x =
+                            left.saturating_add(icon_size.min(i32::MAX as u32) as i32)
+                                .saturating_add(
+                                    self.status_icon_text_gap().min(i32::MAX as u32) as i32
+                                );
                         let value_width = font.text_width(value).saturating_add(2);
                         font.draw_text(
                             Canvas::new(pixels, width, height),

@@ -338,9 +338,10 @@ impl Wm {
     }
 
     /// Box `(x, width)` of the Caps Lock indicator on monitor `mon_idx`. In the
-    /// default dynamic layout it is part of the centred Caps/clock/tray group;
-    /// legacy configurations keep it in the right-side control cluster (`None`
-    /// when the Caps module is hidden).
+    /// default dynamic layout it is part of the centred Caps/clock group (with
+    /// the tray too when `systray_centered` is active); legacy configurations
+    /// keep it in the right-side control cluster (`None` when the Caps module
+    /// is hidden).
     pub fn caps_span(&self, mon_idx: usize) -> Option<(i32, u32)> {
         if !self.config.theme.show_caps {
             return None;
@@ -349,9 +350,10 @@ impl Wm {
     }
 
     /// Shared centre-group geometry for rendering, tray placement and clock
-    /// hit-testing. In the default layout Caps Lock, clock and tray are measured
-    /// together; the group shifts left when right-side controls encroach, while
-    /// the workspace/layout prefix remains a hard left boundary.
+    /// hit-testing. In the default layout Caps Lock and clock are measured
+    /// together (plus the tray when `systray_centered` is active); the group
+    /// shifts left when right-side controls encroach, while the workspace/layout
+    /// prefix remains a hard left boundary.
     pub(crate) fn center_module_layout_for_monitor(
         &self,
         mon_idx: usize,
@@ -387,9 +389,9 @@ impl Wm {
             right = right.min(caps_x);
         }
 
-        // Preserve the legacy before-status tray reservation only when it is
-        // actually using that placement. The centred Caps/clock/tray group is
-        // accounted for by the shared geometry below.
+        // Reserve the before-status tray slot only when it is actually using
+        // that placement. A centred Caps/clock/tray group is accounted for by
+        // the shared geometry below.
         let tray_width = self.systray_width_for(mon_idx);
         if tray_width > 1
             && !self.config.systray_after_caps_lock_active()
@@ -407,13 +409,15 @@ impl Wm {
             right = right.min(tray_left.saturating_sub(tray_gap).max(0));
         }
 
-        if self.config.dynamic_center_module && self.config.systray_centered {
-            let active_tray =
-                if self.config.show_systray && !self.config.systray_after_caps_lock_active() {
-                    tray_width
-                } else {
-                    0
-                };
+        if self.config.dynamic_center_module {
+            let active_tray = if self.config.show_systray
+                && self.config.systray_centered
+                && !self.config.systray_after_caps_lock_active()
+            {
+                tray_width
+            } else {
+                0
+            };
             let tray_gap = if active_tray > 1 {
                 self.bar.scaled_px(self.config.systray_network_gap)
             } else {
@@ -493,9 +497,7 @@ impl Wm {
     /// battery on a desktop).
     pub fn status_label_span(&self, mon_idx: usize, kind: StatusIcon) -> Option<(i32, u32)> {
         let span = self.network_span(mon_idx)?;
-        let index = self
-            .network_text
-            .split_whitespace()
+        let index = crate::network::status_labels(&self.network_text)
             .position(|label| status_label_kind(label) == Some(kind))?;
         self.bar.status_label_span(span, &self.network_text, index)
     }
@@ -506,8 +508,7 @@ impl Wm {
         let index = self
             .bar
             .status_label_index_at(span, &self.network_text, x)?;
-        self.network_text
-            .split_whitespace()
+        crate::network::status_labels(&self.network_text)
             .nth(index)
             .and_then(status_label_kind)
     }

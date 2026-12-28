@@ -17,8 +17,16 @@ fn status_label_parts_splits_composite_icon_and_value() {
         (Some('\u{f057e}'), "50%")
     );
     assert_eq!(
-        status_label_parts("\u{f0082}100%"),
+        status_label_parts("\u{f057e} 50%"),
+        (Some('\u{f057e}'), "50%")
+    );
+    assert_eq!(
+        status_label_parts("\u{f0082} 100%"),
         (Some('\u{f0082}'), "100%")
+    );
+    assert_eq!(
+        status_label_parts("\u{f05a9} Home Network"),
+        (Some('\u{f05a9}'), "Home Network")
     );
 }
 
@@ -676,4 +684,23 @@ fn undersized_pixel_buffer_is_ignored_without_panic() {
     );
     write_pixels(&mut image, &[0x0011_2233]);
     assert_eq!(image.data(), &[0u8; 8]);
+}
+
+#[test]
+fn status_label_layout_keeps_connection_names_with_spaces_one_item() {
+    let text = "\u{f05a9} Home Network\u{1f}\u{f057e} 42%\u{1f}\u{f0425}";
+    let measure = |label: &str| (label.chars().count() as u32) * 8;
+    let width = status_labels_width_for(text, 4, 8, measure);
+    assert_eq!(
+        width,
+        measure("\u{f05a9} Home Network")
+            + 8
+            + measure("\u{f057e} 42%")
+            + 8
+            + measure("\u{f0425}")
+            + 24
+    );
+    assert_eq!(status_label_index_for(text, StatusIcon::Network), Some(0));
+    assert_eq!(status_label_index_for(text, StatusIcon::Volume), Some(1));
+    assert_eq!(status_label_index_for(text, StatusIcon::Power), Some(2));
 }

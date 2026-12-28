@@ -73,9 +73,9 @@ impl Wm {
         self.spawn_status_popup(PopupKind::System, "--system", StatusIcon::Battery);
     }
 
-    /// The full system/power popup, below the right-edge power button.
+    /// The power/session popup, below the right-edge power button.
     pub fn spawn_power(&mut self) {
-        self.spawn_status_popup(PopupKind::System, "--system", StatusIcon::Power);
+        self.spawn_status_popup(PopupKind::Power, "--power", StatusIcon::Power);
     }
 
     /// Bluetooth controls, opened from the network popup's bar entry.

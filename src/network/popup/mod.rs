@@ -406,6 +406,9 @@ fn build_popup(
             }
             push_power(&mut lines);
         }
+        PopupMode::Power => {
+            push_power(&mut lines);
+        }
     }
     lines
 }
@@ -467,3 +470,37 @@ use self::loops::build_bluetooth_lines;
 #[cfg(test)]
 pub(crate) use self::render::draw_bordered_box;
 use self::render::*;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn power_popup_omits_brightness_and_battery_sections() {
+        let panel = Panel {
+            vol: None,
+            mic: None,
+            bright: Some(50),
+            battery: parse_battery("73", "Discharging"),
+            wifi_enabled: None,
+        };
+        let power = build_popup(PopupMode::Power, None, &[], panel, &[], None, None);
+        assert!(power.iter().all(|line| !matches!(
+            line.kind,
+            Kind::BrightnessHeader
+                | Kind::BrightnessSlider
+                | Kind::BatteryHeader
+                | Kind::BatteryBar
+                | Kind::BatteryEstimate
+                | Kind::BatteryInfo
+        )));
+        assert!(power.iter().any(|line| line.kind == Kind::PowerHeader));
+        assert!(power.iter().any(|line| line.kind == Kind::PowerButtons));
+
+        let system = build_popup(PopupMode::System, None, &[], panel, &[], None, None);
+        assert!(system
+            .iter()
+            .any(|line| line.kind == Kind::BrightnessHeader));
+        assert!(system.iter().any(|line| line.kind == Kind::BatteryHeader));
+    }
+}

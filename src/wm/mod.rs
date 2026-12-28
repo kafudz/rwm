@@ -161,6 +161,8 @@ pub(crate) enum PopupKind {
     Volume,
     /// Brightness, battery and the power/session buttons.
     System,
+    /// Power/session buttons only.
+    Power,
 }
 
 mod arrange;

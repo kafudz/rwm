@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::font::parse_pattern;
-use crate::network::StatusIcon;
+use crate::network::{status_labels, StatusIcon};
 
 /// Fit a square control icon cell to the bar without limiting it to the font's
 /// cap height. Short custom bars reduce the cell to preserve vertical insets.
@@ -47,7 +47,7 @@ where
 {
     let mut total = 0u32;
     let mut count = 0u32;
-    for label in text.split_whitespace() {
+    for label in status_labels(text) {
         if count > 0 {
             total = total.saturating_add(gap);
         }
@@ -59,8 +59,7 @@ where
 
 /// Index of the first status label for `kind` in the rendered label sequence.
 pub(super) fn status_label_index_for(text: &str, icon: StatusIcon) -> Option<usize> {
-    text.split_whitespace()
-        .position(|label| status_label_kind(label) == Some(icon))
+    status_labels(text).position(|label| status_label_kind(label) == Some(icon))
 }
 
 /// Box `(x, width)` of the `index`-th status label in a right-aligned cluster.
@@ -81,7 +80,7 @@ where
     let mut x = span
         .0
         .saturating_add(leading_pad.min(i32::MAX as u32) as i32);
-    for (current, label) in text.split_whitespace().enumerate() {
+    for (current, label) in status_labels(text).enumerate() {
         let width = measure(label).saturating_add(pad_x.saturating_mul(2));
         if current == index {
             return Some((x, width));
@@ -107,7 +106,7 @@ pub(super) fn status_label_index_at_for<F>(
 where
     F: FnMut(&str) -> u32,
 {
-    text.split_whitespace()
+    status_labels(text)
         .enumerate()
         .filter_map(|(index, _)| {
             let (left, width) =

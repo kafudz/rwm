@@ -6,8 +6,9 @@
 //! the clock/network ticker thread polls it and publishes the label on the
 //! root window. Each textual status label opens the same popup as its former
 //! icon, a short-lived child like the menu and the calendar: `rwm --network`
-//! (status, Wi-Fi, connection editor, Bluetooth), `--volume` and `--system`
-//! (brightness, battery and the power and session buttons).
+//! (status, Wi-Fi, connection editor, Bluetooth), `--volume`, `--system`
+//! (brightness, battery and the power and session buttons) and `--power`
+//! (power and session buttons only).
 
 #![allow(clippy::cast_possible_truncation)]
 use std::borrow::Cow;
@@ -156,6 +157,25 @@ pub const ICON_VOL_MID: &str = "\u{f0580}";
 pub const ICON_VOL_HIGH: &str = "\u{f057e}";
 pub const ICON_BRIGHT: &str = "\u{f05a8}";
 pub const ICON_POWER: &str = "\u{f0425}";
+/// Separator between status items on the root-window status property. A
+/// non-whitespace separator preserves spaces inside connection names while
+/// keeping every composite item one click target.
+pub const STATUS_LABEL_SEP: char = '\u{1f}';
+
+/// Split a status string into its individual labels. The internal network
+/// status uses [`STATUS_LABEL_SEP`] so labels may contain spaces (connection
+/// names); legacy/textual status strings continue to split on whitespace.
+pub fn status_labels(text: &str) -> impl Iterator<Item = &str> {
+    let separated = text.contains(STATUS_LABEL_SEP);
+    text.split(move |c: char| {
+        if separated {
+            c == STATUS_LABEL_SEP
+        } else {
+            c.is_whitespace()
+        }
+    })
+    .filter(|label| !label.is_empty())
+}
 const BATTERY_LEVELS: [&str; 10] = [
     "\u{f008e}",
     "\u{f007a}",
@@ -282,28 +302,47 @@ pub fn truncate(text: &str, max: usize) -> String {
     out
 }
 
-pub fn summarize(devices: &[Device]) -> &'static str {
+fn display_connection_name(name: &str) -> Option<String> {
+    let cleaned: String = name
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let cleaned = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!cleaned.is_empty() && cleaned != "--").then(|| truncate(&cleaned, 32))
+}
+
+/// Icon plus the active connection's display name, when one is connected.
+pub fn summarize_connection(devices: &[Device]) -> (&'static str, Option<String>) {
     let relevant = |d: &&Device| d.kind == "wifi" || d.kind == "ethernet";
     let connected = |d: &&Device| d.state.starts_with("connected");
     let mut wired = false;
+    let mut wired_name = None;
     let mut connecting = false;
     for d in devices.iter().filter(relevant) {
         if connected(&d) {
+            let name = display_connection_name(&d.connection);
             if d.kind == "wifi" {
-                return ICON_WIFI;
+                return (ICON_WIFI, name);
             }
-            wired = true;
+            if !wired {
+                wired = true;
+                wired_name = name;
+            }
         } else if d.state.starts_with("connecting") {
             connecting = true;
         }
     }
     if wired {
-        ICON_WIRED
+        (ICON_WIRED, wired_name)
     } else if connecting {
-        ICON_CONNECTING
+        (ICON_CONNECTING, None)
     } else {
-        ICON_OFFLINE
+        (ICON_OFFLINE, None)
     }
+}
+
+pub fn summarize(devices: &[Device]) -> &'static str {
+    summarize_connection(devices).0
 }
 
 fn nmcli(args: &[&str]) -> Option<String> {
@@ -504,8 +543,9 @@ fn active_wifi_signal() -> Option<u32> {
 }
 
 /// Which popup a status icon belongs to. Composite labels (icon glyph plus
-/// a percentage, for example `<volume icon>50%`) keep the same kind as their
-/// leading icon so the whole cell remains one click target.
+/// text, for example `<volume icon> 50%` or `<wifi icon> Home Network`) keep
+/// the same kind as their leading icon so the whole cell remains one click
+/// target.
 fn status_icon_kind(label: &str) -> Option<StatusIcon> {
     let network = [ICON_WIFI, ICON_WIRED, ICON_CONNECTING, ICON_OFFLINE];
     let volume = [ICON_VOL_OFF, ICON_VOL_LOW, ICON_VOL_MID, ICON_VOL_HIGH];
@@ -528,44 +568,52 @@ fn status_icon_kind(label: &str) -> Option<StatusIcon> {
     }
 }
 
-/// Volume status item: state icon followed by the current volume percentage.
+/// Volume status item: state icon followed by a space and the current volume
+/// percentage. The item remains one click target.
 fn volume_status_label(volume: Volume) -> String {
-    format!("{}{}%", volume_icon(volume), volume.percent)
+    format!("{} {}%", volume_icon(volume), volume.percent)
 }
 
-/// Battery status item: charge icon followed by the battery percentage.
+/// Battery status item: charge icon, a space, then the battery percentage.
 fn battery_status_label(battery: Battery) -> String {
-    format!("{}{}%", battery_icon(battery), battery.percent)
+    format!("{} {}%", battery_icon(battery), battery.percent)
 }
 
-pub fn status_text() -> String {
-    let network_icon = match nmcli(&[
+fn network_status_label() -> String {
+    let (network_icon, network_name) = match nmcli(&[
         "-t",
         "-f",
         "DEVICE,TYPE,STATE,CONNECTION",
         "device",
         "status",
     ]) {
-        Some(text) => summarize(&parse_devices(&text)),
-        None => sysfs_summary(),
+        Some(text) => summarize_connection(&parse_devices(&text)),
+        None => (sysfs_summary(), None),
     };
     let network_icon = if network_icon == ICON_WIFI {
         active_wifi_signal().map_or(ICON_WIFI, wifi_strength_icon)
     } else {
         network_icon
     };
-    let mut text = network_icon.to_owned();
+    match network_name {
+        Some(name) => format!("{network_icon} {name}"),
+        None => network_icon.to_owned(),
+    }
+}
+
+pub fn status_text() -> String {
+    let mut text = network_status_label();
     if let Some(volume) = read_volume() {
-        text.push(' ');
+        text.push(STATUS_LABEL_SEP);
         text.push_str(&volume_status_label(volume));
     }
     if let Some(battery) = read_battery() {
-        text.push(' ');
+        text.push(STATUS_LABEL_SEP);
         text.push_str(&battery_status_label(battery));
     }
-    // The power button stays at the right edge and opens the system popup
-    // (brightness, battery, lock/reboot/shutdown) even without a battery.
-    text.push(' ');
+    // The power button stays at the right edge and opens the power popup
+    // (lock/reboot/shutdown) even without a battery.
+    text.push(STATUS_LABEL_SEP);
     text.push_str(ICON_POWER);
     text
 }
@@ -1026,6 +1074,8 @@ pub enum PopupMode {
     Volume,
     /// Brightness, battery and the power/session buttons.
     System,
+    /// Power and session buttons only (opened by the power button).
+    Power,
 }
 
 mod cmd;

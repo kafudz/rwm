@@ -620,8 +620,9 @@ impl DrawState<'_> {
         let network_text = self.network_text;
         let active_popup = self.active_popup;
         // Compact status labels are right-aligned immediately left of the
-        // status area. In dynamic-centre mode Caps Lock joins the clock/tray
-        // group; otherwise it remains in the launcher/status control cluster.
+        // status area. In dynamic-centre mode Caps Lock joins the clock group
+        // (and the tray only when centred); otherwise it remains in the
+        // launcher/status control cluster.
         let mut right_limit = status_x;
         let net = if self.config.theme.show_network {
             network_span.filter(|&(nx, _)| nx >= x)
@@ -677,9 +678,9 @@ impl DrawState<'_> {
         let config = self.config;
         let clock_text = self.clock_text;
         let tray = self.tray;
-        // Caps Lock is
-        // drawn here only in legacy layouts; in the default layout its measured
-        // cell is supplied by the dynamic Caps/clock/tray centre group.
+        // Caps Lock is drawn here only in legacy layouts; in the default
+        // layout its measured cell is supplied by the dynamic Caps/clock
+        // centre group.
         let caps_left = {
             let caps_lock = clock_text_parts(clock_text).is_some_and(|(_, caps)| caps);
             let (caps, _) = self
@@ -728,9 +729,12 @@ impl DrawState<'_> {
         // tray) to the monitor midpoint. In after-Caps mode, the separate tray
         // is accounted for by the right-side control cluster. Drawing and click
         // handling share the same measured geometry.
-        let dynamic_center = config.dynamic_center_module && config.systray_centered;
+        let dynamic_center = config.dynamic_center_module;
         let dynamic_layout = if dynamic_center {
-            let active_tray = if config.show_systray && !config.systray_after_caps_lock_active() {
+            let active_tray = if config.show_systray
+                && config.systray_centered
+                && !config.systray_after_caps_lock_active()
+            {
                 tray
             } else {
                 0
