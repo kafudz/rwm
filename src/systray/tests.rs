@@ -321,3 +321,18 @@ fn icon_geometry_stale_only_when_geometry_differs() {
     assert!(icon_geometry_stale(Some((12, 6, 17, 16)), 12, 6, 16, 16));
     assert!(icon_geometry_stale(Some((12, 6, 16, 17)), 12, 6, 16, 16));
 }
+
+#[test]
+fn adoption_shape_rejects_qt_app_windows() {
+    // Qt main/dialog windows are non-override-redirect and advertise a
+    // normal/dialog type, even though Qt also sets _XEMBED_INFO on them.
+    assert!(!adoptable_icon_shape(false, true, 800, 600, 16));
+    // Real Qt tray icons are override-redirect.
+    assert!(adoptable_icon_shape(true, true, 16, 16, 16));
+    // GtkStatusIcon plugs carry no normal/dialog type and remain icon-sized.
+    assert!(adoptable_icon_shape(false, false, 16, 16, 16));
+    // Oversized untyped windows are still rejected; any property-carrying
+    // window stays safely below 8x the icon limit.
+    assert!(!adoptable_icon_shape(false, false, 513, 16, 64));
+    assert!(adoptable_icon_shape(false, false, 512, 512, 64));
+}

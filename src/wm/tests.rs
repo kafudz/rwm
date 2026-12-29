@@ -87,6 +87,31 @@ fn border_colours_are_opaque_argb() {
 }
 
 #[test]
+fn spawn_centering_only_applies_to_floating_windows_or_layout() {
+    let center = |floating, layout, fullscreen, restoring| {
+        super::Wm::should_center_new_window(true, floating, layout, fullscreen, restoring)
+    };
+    // Tiled layouts keep tiled windows tiled at their layout geometry.
+    assert!(!center(false, LayoutKind::Clockwise, false, false));
+    assert!(!center(false, LayoutKind::ClockwiseGaps, false, false));
+    assert!(!center(false, LayoutKind::Monocle, false, false));
+    // Floating windows and the floating layout centre new windows.
+    assert!(center(true, LayoutKind::Clockwise, false, false));
+    assert!(center(false, LayoutKind::Floating, false, false));
+    assert!(center(true, LayoutKind::Floating, false, false));
+    // Fullscreen, restored windows and the config toggle opt out.
+    assert!(!center(true, LayoutKind::Floating, true, false));
+    assert!(!center(true, LayoutKind::Floating, false, true));
+    assert!(!super::Wm::should_center_new_window(
+        false,
+        true,
+        LayoutKind::Floating,
+        false,
+        false
+    ));
+}
+
+#[test]
 fn toggle_gaps_switches_between_plain_and_gapped_tiling() {
     let layouts = [
         LayoutKind::Clockwise,

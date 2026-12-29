@@ -121,8 +121,10 @@ pub struct Config {
     pub shadows: bool,
     /// Fade newly opened windows in (compositor only).
     pub animations: bool,
-    /// Open every newly launched window floating in the middle of the monitor.
-    /// `Mod+Shift+space` puts the focused one into the tiled layout.
+    /// Centre newly spawned floating windows on their monitor, including
+    /// windows spawned while the monitor uses the floating layout. Tiling
+    /// layouts are not overridden; `Mod+Shift+space` toggles floating for the
+    /// focused window.
     pub center_new_windows: bool,
     /// Keep the Caps Lock indicator directly left of the network icon instead
     /// of grouping it with the clock.

@@ -120,8 +120,9 @@ impl Wm {
             if tray.is_icon(child) || tray.window == child {
                 continue;
             }
-            if saved.contains(&child)
-                || crate::systray::xembed_flags(&atoms, &self.conn, child).is_some()
+            if (saved.contains(&child)
+                || crate::systray::xembed_flags(&atoms, &self.conn, child).is_some())
+                && crate::systray::is_adoptable_tray_icon(&atoms, &self.conn, child, config)
             {
                 if let Err(err) =
                     tray.handle_dock_request(&self.conn, &atoms, child, self.root, config)

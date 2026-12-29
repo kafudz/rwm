@@ -206,6 +206,23 @@ impl Wm {
         }
     }
 
+    /// Whether a newly spawned window should be centred on its monitor.
+    /// Tiling windows keep the active tiling layout; floating windows and
+    /// windows spawned while the monitor uses the floating layout are centred.
+    /// Restored windows keep the geometry they were parked with.
+    pub(super) fn should_center_new_window(
+        center_new_windows: bool,
+        is_floating: bool,
+        layout: LayoutKind,
+        is_fullscreen: bool,
+        restoring: bool,
+    ) -> bool {
+        center_new_windows
+            && !is_fullscreen
+            && !restoring
+            && (is_floating || layout == LayoutKind::Floating)
+    }
+
     /// Centre a freshly spawned floating window on its monitor. Restored
     /// windows keep the geometry they were parked with. Runs before the
     /// first map, and the compositor is told about the move so its cached
@@ -224,7 +241,13 @@ impl Wm {
         let area = self.monitors[mon_idx].geometry;
         let (x, y) = {
             let client = &self.clients[key];
-            if !client.is_floating || client.is_fullscreen || self.restoring {
+            if !Self::should_center_new_window(
+                self.config.center_new_windows,
+                client.is_floating,
+                self.monitors[mon_idx].layout(),
+                client.is_fullscreen,
+                self.restoring,
+            ) {
                 return;
             }
             // A dialog opens over the window it belongs to, kept on screen.
@@ -294,7 +317,6 @@ impl Wm {
         client.is_fixed = client.hints.is_fixed();
         client.title = title;
         client.is_floating |= client.is_fixed;
-        client.is_floating |= self.config.center_new_windows && !self.restoring;
         let title_is_scratchpad = self.clients[key].title == crate::config::SCRATCHPAD_TITLE;
         self.claim_scratchpad(key, mon_idx, title_is_scratchpad);
 

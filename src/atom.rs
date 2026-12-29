@@ -35,6 +35,7 @@ pub struct Atoms {
     pub net_wm_state_hidden: Atom,
     pub net_wm_state_demands_attention: Atom,
     pub net_wm_window_type: Atom,
+    pub net_wm_window_type_normal: Atom,
     pub net_wm_window_type_dock: Atom,
     pub net_wm_window_type_dialog: Atom,
     /// Types whose windows choose their own position: menus, tooltips and the
@@ -100,6 +101,7 @@ impl Atoms {
             net_wm_state_hidden: intern(conn, b"_NET_WM_STATE_HIDDEN")?,
             net_wm_state_demands_attention: intern(conn, b"_NET_WM_STATE_DEMANDS_ATTENTION")?,
             net_wm_window_type: intern(conn, b"_NET_WM_WINDOW_TYPE")?,
+            net_wm_window_type_normal: intern(conn, b"_NET_WM_WINDOW_TYPE_NORMAL")?,
             net_wm_window_type_dock: intern(conn, b"_NET_WM_WINDOW_TYPE_DOCK")?,
             net_wm_window_type_dialog: intern(conn, b"_NET_WM_WINDOW_TYPE_DIALOG")?,
             screen_on_secs: intern(conn, crate::screen_time::PROPERTY)?,

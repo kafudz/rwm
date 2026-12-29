@@ -120,9 +120,10 @@ short-lived child, so no external menu/dmenu binary is required:
 
 ## Window placement and the bar
 
-- New windows open floating in the middle of the monitor
-  (`center_new_windows`); `Mod+Shift+space` tiles the focused one. Dialogs
-  open over their parent window.
+- New floating windows open in the middle of the monitor (`center_new_windows`),
+  including when the floating layout is active. Tiling layouts keep placing
+  new windows in tiles; `Mod+Shift+space` toggles floating for the focused
+  window. Dialogs open over their parent window.
 - Bar items light up under the pointer. The scroll wheel changes the volume on
   the volume icon and the brightness on the battery icon.
 - Caps Lock sits left of the network icon (`caps_before_network`).

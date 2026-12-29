@@ -324,6 +324,73 @@ fn icon_geometry_stale(
     }
 }
 
+/// Whether a root child with `_XEMBED_INFO` is plausibly a tray icon rather
+/// than an ordinary application window. Qt sets `_XEMBED_INFO` on every
+/// top-level window, including normal windows and dialogs, so the property
+/// alone is not enough: adopting ZapZap's main windows on WM restart shrank
+/// them into the bar as square tray entries. Real Qt tray icons are
+/// override-redirect; GtkStatusIcon plugs have no normal/dialog window type
+/// and stay icon-sized.
+fn adoptable_icon_shape(
+    override_redirect: bool,
+    has_normal_or_dialog_type: bool,
+    width: u16,
+    height: u16,
+    icon_limit: u32,
+) -> bool {
+    if override_redirect {
+        return true;
+    }
+    if has_normal_or_dialog_type {
+        return false;
+    }
+    let max_size = icon_limit.saturating_mul(8).max(64);
+    u32::from(width) <= max_size && u32::from(height) <= max_size
+}
+
+/// Query the server for [`adoptable_icon_shape`] on a candidate window.
+pub(crate) fn is_adoptable_tray_icon(
+    atoms: &Atoms,
+    conn: &RustConnection,
+    window: Window,
+    config: &Config,
+) -> bool {
+    let Some(attrs) = conn
+        .get_window_attributes(window)
+        .ok()
+        .and_then(|cookie| cookie.reply().ok())
+    else {
+        return false;
+    };
+    if attrs.class == WindowClass::INPUT_ONLY {
+        return false;
+    }
+    if attrs.override_redirect {
+        return true;
+    }
+    let types = atoms.get_u32(conn, window, atoms.net_wm_window_type);
+    let app_type = types
+        .iter()
+        .any(|&t| t == atoms.net_wm_window_type_normal || t == atoms.net_wm_window_type_dialog);
+    if app_type {
+        return false;
+    }
+    let Some(geom) = conn
+        .get_geometry(window)
+        .ok()
+        .and_then(|cookie| cookie.reply().ok())
+    else {
+        return false;
+    };
+    adoptable_icon_shape(
+        false,
+        false,
+        geom.width,
+        geom.height,
+        tray_icon_limit(config),
+    )
+}
+
 impl Systray {
     /// A tray that owns nothing and will never touch the X server.
     fn failed() -> Self {
@@ -431,7 +498,7 @@ impl Systray {
         // from the property scan below), then any remaining root children
         // still carrying _XEMBED_INFO.
         for icon in atoms.get_u32(conn, root, atoms.rwm_tray_icons) {
-            if icon != window {
+            if icon != window && is_adoptable_tray_icon(atoms, conn, icon, config) {
                 if let Err(err) = tray.handle_dock_request(conn, atoms, icon, root, config) {
                     tracing::debug!(window = icon, %err, "could not re-adopt saved tray icon");
                 }
@@ -444,7 +511,10 @@ impl Systray {
             .map(|tree| tree.children)
         {
             for child in children {
-                if child != window && xembed_flags(atoms, conn, child).is_some() {
+                if child != window
+                    && xembed_flags(atoms, conn, child).is_some()
+                    && is_adoptable_tray_icon(atoms, conn, child, config)
+                {
                     if let Err(err) = tray.handle_dock_request(conn, atoms, child, root, config) {
                         tracing::debug!(window = child, %err, "could not adopt leftover tray icon");
                     }
@@ -973,3 +1043,5 @@ impl Systray {
 #[cfg(test)]
 #[path = "tests.rs"]
 mod tests;
+#[cfg(test)]
+mod x_tests;
