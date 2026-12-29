@@ -837,17 +837,33 @@ impl Systray {
             return Ok(());
         };
 
-        conn.configure_window(
-            self.window,
-            &ConfigureWindowAux::new()
-                .x(x)
-                .y(mon.y)
-                .width(total)
-                .height(mon.h)
-                .stack_mode(StackMode::ABOVE)
-                .sibling(bar_window),
-        )?;
-        conn.map_window(self.window)?;
+        let tray_geom = conn
+            .get_geometry(self.window)
+            .ok()
+            .and_then(|cookie| cookie.reply().ok())
+            .map(|geom| (geom.x, geom.y, geom.width, geom.height));
+        let tray_attrs = conn
+            .get_window_attributes(self.window)
+            .ok()
+            .and_then(|cookie| cookie.reply().ok())
+            .map(|attrs| attrs.map_state);
+        let tray_stale = icon_geometry_stale(tray_geom, x, mon.y, total, mon.h);
+        let tray_viewable = tray_attrs == Some(x11rb::protocol::xproto::MapState::VIEWABLE);
+        if tray_stale {
+            conn.configure_window(
+                self.window,
+                &ConfigureWindowAux::new()
+                    .x(x)
+                    .y(mon.y)
+                    .width(total)
+                    .height(mon.h)
+                    .stack_mode(StackMode::ABOVE)
+                    .sibling(bar_window),
+            )?;
+        }
+        if tray_stale || !tray_viewable {
+            conn.map_window(self.window)?;
+        }
 
         let spacing = tray_spacing(config).min(i32::MAX as u32) as i32;
         let leading_spacing = tray_leading_spacing(config).min(i32::MAX as u32) as i32;
@@ -857,18 +873,24 @@ impl Systray {
             let w = icon.width.min(mon.w).max(1);
             let target_x = cursor.saturating_sub(x);
             let target_y = tray_icon_y(mon.h, h, text_center_y);
-            // Skip the ConfigureWindow when the icon is already at the
-            // target geometry: a no-op configure still emits a
-            // ConfigureNotify, and the resulting compositor redraw left
-            // the client background visible as a square on every systray
-            // refresh. The background and map are still refreshed so an
-            // unmapped icon gets mapped and its background normalized.
-            let current_geom = conn
-                .get_geometry(icon.window)
-                .ok()
+            // Skip ConfigureWindow when the icon is already at the target
+            // geometry: a no-op configure still emits ConfigureNotify, and the
+            // resulting compositor redraw left the client background visible as
+            // a square on every systray refresh (notably ZapZap/Qt icons).
+            // Also skip the background/map poke when the icon is already
+            // viewable at the right place, to avoid unnecessary X traffic that
+            // can make some clients repaint badly.
+            let geom_cookie = conn.get_geometry(icon.window).ok();
+            let attr_cookie = conn.get_window_attributes(icon.window).ok();
+            let current_geom = geom_cookie
                 .and_then(|cookie| cookie.reply().ok())
                 .map(|geom| (geom.x, geom.y, geom.width, geom.height));
-            if icon_geometry_stale(current_geom, target_x, target_y, w, h) {
+            let map_state = attr_cookie
+                .and_then(|cookie| cookie.reply().ok())
+                .map(|attrs| attrs.map_state);
+            let stale = icon_geometry_stale(current_geom, target_x, target_y, w, h);
+            let viewable = map_state == Some(x11rb::protocol::xproto::MapState::VIEWABLE);
+            if stale {
                 // One dead icon (DestroyNotify still in flight) must not
                 // abort the whole layout pass and force a retry on every
                 // event.
@@ -884,12 +906,14 @@ impl Systray {
                     continue;
                 }
             }
-            conn.change_window_attributes(
-                icon.window,
-                &ChangeWindowAttributesAux::new().background_pixel(config.colors.norm_bg),
-            )
-            .ok();
-            conn.map_window(icon.window).ok();
+            if stale || !viewable {
+                conn.change_window_attributes(
+                    icon.window,
+                    &ChangeWindowAttributesAux::new().background_pixel(config.colors.norm_bg),
+                )
+                .ok();
+                conn.map_window(icon.window).ok();
+            }
             cursor = cursor
                 .saturating_add(w.min(i32::MAX as u32) as i32)
                 .saturating_add(spacing);
