@@ -64,7 +64,7 @@ jobs:
           useradd -m builder
           printf 'builder ALL=(ALL) NOPASSWD: ALL\n' > /etc/sudoers.d/builder
           chown -R builder:builder "$GITHUB_WORKSPACE"
-          runuser -u builder -- bash -c 'cd "$1/packaging/release" && makepkg -f' _ "$GITHUB_WORKSPACE"
+          runuser -u builder -- bash -c 'cd "$1/packaging/release" && makepkg -sf --noconfirm' _ "$GITHUB_WORKSPACE"
           ls -l packaging/release/*.pkg.tar.zst
       - name: Attach .pkg.tar.zst to the Release
         # Pinned by commit SHA (v2.3.2): this job holds contents: write.
