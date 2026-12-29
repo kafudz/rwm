@@ -64,8 +64,9 @@ jobs:
       - uses: actions/checkout@v4
       # Xvfb provides the real Composite/Damage/Render/Present X server used
       # by the ignored compositor regressions. Rust and PAM/clang are needed
-      # to compile the crate and its tests.
-      - run: pacman -Syu --noconfirm --needed rust xorg-server-xvfb pam clang
+      # to compile the crate and its tests; fontconfig + DejaVu let the
+      # Wm::new() supervision regressions load a fallback face (same as test).
+      - run: pacman -Syu --noconfirm --needed rust xorg-server-xvfb fontconfig ttf-dejavu pam clang
       - name: Xvfb compositor regression tests
         run: >-
           timeout 15m xvfb-run -a -s "-noreset -screen 0 800x600x24"
