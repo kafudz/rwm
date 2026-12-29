@@ -137,7 +137,7 @@ pub enum Action {
     Volume,
     /// Open the battery popup.
     Battery,
-    /// Open the system popup from the power button.
+    /// Open the power popup from the power button.
     Power,
     /// Open the Bluetooth section of the network popup.
     Bluetooth,

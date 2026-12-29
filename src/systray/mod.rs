@@ -293,6 +293,29 @@ fn tray_icon_y(bar_height: u32, icon_height: u32, text_center_y: i32) -> i32 {
 /// every tray refresh issue more X requests.
 const MAX_TRAY_ICONS: usize = 64;
 
+/// Whether an icon window's current geometry differs from the refresh
+/// target, i.e. whether a `ConfigureWindow` is needed. Comparing the
+/// geometry first avoids no-op configure requests: those still emit
+/// ConfigureNotify, and the resulting compositor redraw left the client
+/// background visible as a square on every systray refresh.
+fn icon_geometry_stale(
+    current: Option<(i16, i16, u16, u16)>,
+    target_x: i32,
+    target_y: i32,
+    target_w: u32,
+    target_h: u32,
+) -> bool {
+    match current {
+        Some((x, y, w, h)) => {
+            i32::from(x) != target_x
+                || i32::from(y) != target_y
+                || u32::from(w) != target_w
+                || u32::from(h) != target_h
+        }
+        None => true,
+    }
+}
+
 impl Systray {
     /// A tray that owns nothing and will never touch the X server.
     fn failed() -> Self {
@@ -832,18 +855,34 @@ impl Systray {
         for icon in self.icons.iter().filter(|i| i.active) {
             let h = icon.height.min(mon.h).max(1);
             let w = icon.width.min(mon.w).max(1);
-            // One dead icon (DestroyNotify still in flight) must not abort
-            // the whole layout pass and force a retry on every event.
-            if let Err(err) = conn.configure_window(
-                icon.window,
-                &ConfigureWindowAux::new()
-                    .x(cursor.saturating_sub(x))
-                    .y(tray_icon_y(mon.h, h, text_center_y))
-                    .width(w)
-                    .height(h),
-            ) {
-                tracing::warn!("tray icon {:#x} configure failed: {err}", icon.window);
-                continue;
+            let target_x = cursor.saturating_sub(x);
+            let target_y = tray_icon_y(mon.h, h, text_center_y);
+            // Skip the ConfigureWindow when the icon is already at the
+            // target geometry: a no-op configure still emits a
+            // ConfigureNotify, and the resulting compositor redraw left
+            // the client background visible as a square on every systray
+            // refresh. The background and map are still refreshed so an
+            // unmapped icon gets mapped and its background normalized.
+            let current_geom = conn
+                .get_geometry(icon.window)
+                .ok()
+                .and_then(|cookie| cookie.reply().ok())
+                .map(|geom| (geom.x, geom.y, geom.width, geom.height));
+            if icon_geometry_stale(current_geom, target_x, target_y, w, h) {
+                // One dead icon (DestroyNotify still in flight) must not
+                // abort the whole layout pass and force a retry on every
+                // event.
+                if let Err(err) = conn.configure_window(
+                    icon.window,
+                    &ConfigureWindowAux::new()
+                        .x(target_x)
+                        .y(target_y)
+                        .width(w)
+                        .height(h),
+                ) {
+                    tracing::warn!("tray icon {:#x} configure failed: {err}", icon.window);
+                    continue;
+                }
             }
             conn.change_window_attributes(
                 icon.window,

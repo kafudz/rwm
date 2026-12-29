@@ -75,7 +75,7 @@ const TRACK_INSET: u32 = 7;
 const SLIDER_VERTICAL_OFFSET: i32 = 1;
 /// Extra height for the standalone footer action, giving it a button-like feel.
 const ACTION_ROW_EXTRA: u32 = 4;
-/// Two-column power buttons at the bottom of the system popup.
+/// Two-column power buttons at the bottom of the power popup.
 const POWER_BUTTON_GAP: u32 = 10;
 const POWER_BUTTON_VERTICAL_INSET: u32 = 8;
 const POWER_BUTTON_HEIGHT_EXTRA: u32 = 18;

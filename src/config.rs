@@ -179,7 +179,7 @@ pub struct Config {
     pub brightness_cmd: &'static str,
     pub bluetooth_cmd: &'static str,
     pub rfkill_cmd: &'static str,
-    /// Screen locker program for the system popup's Lock action. Empty (the
+    /// Screen locker program for the power popup's Lock action. Empty (the
     /// default) means the built-in rwm locker (`rwm --lock`, PAM
     /// verified) — set a program name such as `"i3lock"` to use an
     /// external locker instead.

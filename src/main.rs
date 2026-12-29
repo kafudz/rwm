@@ -28,7 +28,7 @@ fn main() -> Result<()> {
         println!("rwm {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
-    // The system popup's Lock action spawns this same executable as the
+    // The power popup's Lock action spawns this same executable as the
     // native screen locker.
     if args.first().map(String::as_str) == Some("--lock") {
         return rwm::locker::run();

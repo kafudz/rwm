@@ -404,7 +404,8 @@ fn build_popup(
             if lines.len() == before_battery {
                 lines.push(line(Kind::Dim, "", "No battery found"));
             }
-            push_power(&mut lines);
+            // The system popup shows brightness and battery state only; the
+            // power actions live in the dedicated power popup.
         }
         PopupMode::Power => {
             push_power(&mut lines);
@@ -476,7 +477,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn power_popup_omits_brightness_and_battery_sections() {
+    fn popup_sections_are_mode_scoped() {
         let panel = Panel {
             vol: None,
             mic: None,
@@ -502,5 +503,8 @@ mod tests {
             .iter()
             .any(|line| line.kind == Kind::BrightnessHeader));
         assert!(system.iter().any(|line| line.kind == Kind::BatteryHeader));
+        assert!(system
+            .iter()
+            .all(|line| !matches!(line.kind, Kind::PowerHeader | Kind::PowerButtons)));
     }
 }

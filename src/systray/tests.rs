@@ -307,3 +307,17 @@ fn inactive_icon_unmap_is_ignored() {
     assert!(!t.on_icon_unmap(2));
     assert!(!t.dirty);
 }
+
+#[test]
+fn icon_geometry_stale_only_when_geometry_differs() {
+    // The refresh target (x=12, y=6, w=16, h=16) matches the icon's
+    // current geometry: no ConfigureWindow is needed.
+    assert!(!icon_geometry_stale(Some((12, 6, 16, 16)), 12, 6, 16, 16));
+    // An unqueryable geometry counts as stale (configure it).
+    assert!(icon_geometry_stale(None, 12, 6, 16, 16));
+    // Any mismatch is stale.
+    assert!(icon_geometry_stale(Some((13, 6, 16, 16)), 12, 6, 16, 16));
+    assert!(icon_geometry_stale(Some((12, 7, 16, 16)), 12, 6, 16, 16));
+    assert!(icon_geometry_stale(Some((12, 6, 17, 16)), 12, 6, 16, 16));
+    assert!(icon_geometry_stale(Some((12, 6, 16, 17)), 12, 6, 16, 16));
+}

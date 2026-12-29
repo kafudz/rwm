@@ -229,4 +229,39 @@ Live-session validation is still required for release candidates:
    should remain; document any hardware-specific limitation in the release
    notes.
 
+## Release requirements
+
+A stable release is gated on all five requirements, each enforced by the
+local validation commands above or by the named regression tests:
+
+1. **No stale resize pixels.** Repeated resizes and moves must not leave
+   torn or stale regions behind; damage tracking must be exact (regions and
+   overflow/clipping bounds handled). Gated by the Xvfb regressions
+   `repeated_resizes_leave_no_stale_pixels`, `damage_tracking_keeps_precise_regions_and_bounds_overflow`,
+   `resizing_window_does_not_blink` and `abandoned_frame_keeps_unrelated_damage`.
+2. **Correct Present buffer ownership.** A Present buffer is released only
+   after Idle (the protocol guarantee), copy mode waits for Idle before
+   reusing a persistent buffer, and lost Idle notifications do not freeze
+   the screen. Gated by `present_complete_does_not_release_a_buffer_until_idle`,
+   `copy_mode_waits_for_idle_before_reusing_persistent_buffer` and
+   `lost_idle_notifications_do_not_freeze_the_screen`.
+3. **No compositor deadlocks or restart loops.** A window destroyed while
+   a Present is pending must not wedge the compositor, a stuck Present path
+   is detected and rebuilt with back-off, and a client that never redraws
+   is not held forever. Gated by
+   `window_destroyed_while_present_is_pending_does_not_wedge_compositor`,
+   `stuck_present_wakes_the_loop_and_requests_a_rebuild` and
+   `a_client_that_never_redraws_is_not_held_forever`.
+4. **Reliable suspend/resume and monitor recovery.** The event loop wakes
+   at least once a second on an idle desktop, X connection loss exits
+   cleanly, and monitor geometry/clock jumps are rebuilt with back-off.
+   Gated by the idle/resume bound tests and `contrib/runtime-checks.sh`.
+5. **No prolonged-run resource growth.** Stress rounds must stay within
+   RSS and open-FD bounds, with no frames while idle and no leaked
+   processes/windows. Gated by `contrib/stress-test.sh`.
+
+Live-session hardware checks (real page flips, VSync, suspend/resume, real
+multi-monitor hotplug and application compatibility) remain outside the
+automated suite, as listed under Limitations.
+
 MIT licence.
