@@ -3,6 +3,7 @@
 //! --test-threads=1`. Without `-noreset` the server restarts between tests.
 
 use super::*;
+use std::time::Instant;
 
 /// A compositor in copy mode with a clean damage list, ready to render.
 fn fixture() -> (RustConnection, Compositor) {
@@ -1331,4 +1332,80 @@ fn window_destroyed_while_present_is_pending_does_not_wedge_compositor() {
         comp.shutdown(&conn);
         client.destroy_window(survivor).unwrap();
     }
+}
+
+/// Feed queued events to the compositor until `done` holds or two seconds pass.
+fn observe_until(
+    conn: &RustConnection,
+    comp: &mut Compositor,
+    done: impl Fn(&Compositor) -> bool,
+) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < deadline {
+        while let Some(event) = conn.poll_for_event().unwrap() {
+            comp.observe(conn, &event);
+        }
+        if done(comp) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    false
+}
+
+/// A rebuilt compositor must get a frame all the way to completion.
+fn assert_presents(conn: &RustConnection) {
+    let screen = 0;
+    let root = conn.setup().roots[screen].root;
+    let mut comp = Compositor::new(conn, root, screen).expect("rebuild");
+    assert!(observe_until(conn, &mut comp, |c| c.msc_ready));
+    let before = comp.serial;
+    comp.damage_everything();
+    comp.present_if_dirty(conn);
+    assert_ne!(comp.serial, before, "no frame submitted");
+    assert!(observe_until(conn, &mut comp, |c| c
+        .pending_serial
+        .is_none()));
+    assert!(!comp.needs_restart());
+    comp.shutdown(conn);
+}
+
+#[test]
+#[ignore = "needs an X server"]
+fn rejected_present_is_reported_without_a_round_trip_then_rebuilds() {
+    let (conn, mut comp) = fixture();
+    assert!(observe_until(&conn, &mut comp, |c| c.msc_ready));
+    // Present into a window that does not exist.
+    comp.overlay = conn.generate_id().unwrap();
+    comp.damage_everything();
+    comp.present_if_dirty(&conn);
+    assert!(!comp.needs_restart(), "the error cannot be known yet");
+    assert!(
+        observe_until(&conn, &mut comp, Compositor::needs_restart),
+        "the asynchronous error was lost"
+    );
+    assert!(comp.pending_serial.is_none());
+    assert_presents(&conn);
+}
+
+#[test]
+#[ignore = "needs an X server"]
+fn repeated_buffer_starvation_fails_then_rebuilds() {
+    let (conn, mut comp) = fixture();
+    assert!(observe_until(&conn, &mut comp, |c| c.msc_ready));
+    for _ in 0..=usize::from(MAX_BUFFER_REBUILDS) + 1 {
+        if comp.needs_restart() {
+            break;
+        }
+        comp.pending_serial = None;
+        for buffer in &mut comp.buffers {
+            buffer.in_use = true;
+        }
+        comp.damage_everything();
+        comp.present_if_dirty(&conn);
+        comp.starved_since = comp.starved_since.map(|at| at - PENDING_FRAME_TIMEOUT * 2);
+        comp.present_if_dirty(&conn);
+    }
+    assert!(comp.needs_restart(), "starvation never escalated");
+    assert_presents(&conn);
 }

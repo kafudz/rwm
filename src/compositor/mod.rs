@@ -447,6 +447,8 @@ pub struct Compositor {
     started: Instant,
     /// At most one frame is queued at a time to avoid stale frames building up.
     pending_serial: Option<u32>,
+    /// Protocol sequence number of the last Present request.
+    present_sequence: Option<u64>,
     /// When the pending frame was submitted, for the completion watchdog.
     pending_since: Option<Instant>,
     /// Consecutive frames abandoned because a surface could not be named.
@@ -610,6 +612,7 @@ impl Compositor {
             starved_since: None,
             started: Instant::now(),
             pending_serial: None,
+            present_sequence: None,
             pending_since: None,
             hole_retries: 0,
             health: Health::default(),

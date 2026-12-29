@@ -4,31 +4,60 @@
 # or an idle desktop that keeps presenting frames.
 # Xvfb has a single CRTC, so this cannot replace testing on real monitors.
 # usage: stress-test.sh [rwm] [smoke-client] [rounds]
+# exit status: 0 passed, 1 failed, 77 skipped (a tool is missing)
 set -u
 BIN=${1:-./target/release/rwm}
 CLIENT=${2:-./target/release/examples/smoke-client}
 ROUNDS=${3:-15}
-for tool in Xvfb xdotool xrandr; do
-    command -v "$tool" >/dev/null 2>&1 || { echo "stress: $tool not found, skipping"; exit 0; }
+for tool in Xvfb xdotool xrandr xprop; do
+    command -v "$tool" >/dev/null 2>&1 || { echo "stress: $tool not found, skipping"; exit 77; }
 done
 [ -x "$BIN" ] && [ -x "$CLIENT" ] || { echo "stress: build rwm and the smoke-client example first"; exit 1; }
 
 : "${USER:=$(id -un)}"
-export USER DISPLAY=:97 NO_COLOR=1
+export USER NO_COLOR=1
 LOG=$(mktemp)
-Xvfb "$DISPLAY" -screen 0 1920x1080x24 >/dev/null 2>&1 &
+DISPLAY_FILE=$(mktemp)
+PIDS=''
+cleanup() {
+    # shellcheck disable=SC2086
+    kill $PIDS 2>/dev/null
+    wait 2>/dev/null
+    cp "$LOG" "${STRESS_LOG:-/tmp/rwm-stress.log}" 2>/dev/null
+    rm -f "$LOG" "$DISPLAY_FILE"
+}
+trap cleanup EXIT
+trap 'exit 1' INT TERM
+# wait_for <tenths of a second> <command...>
+wait_for() {
+    n=$1
+    shift
+    while ! "$@"; do
+        n=$((n - 1))
+        [ "$n" -gt 0 ] || return 1
+        sleep 0.1
+    done
+}
+
+# The server picks a free display number, so parallel or leftover runs cannot
+# collide; -noreset keeps it from resetting when a client disconnects.
+Xvfb -displayfd 3 -screen 0 1920x1080x24 -noreset >/dev/null 2>&1 3>"$DISPLAY_FILE" &
 PIDS=$!
-trap 'kill $PIDS 2>/dev/null; wait 2>/dev/null; cp "$LOG" /tmp/stress.log; rm -f "$LOG"' EXIT INT TERM
-sleep 1
+wait_for 100 test -s "$DISPLAY_FILE" || { echo "stress: FAIL: Xvfb did not start"; exit 1; }
+DISPLAY=":$(cat "$DISPLAY_FILE")"
+export DISPLAY
 RUST_LOG=rwm=debug "$BIN" >"$LOG" 2>&1 &
 WM=$!
 PIDS="$WM $PIDS"
-sleep 2
+# Wait for states, not fixed delays: a slow machine must not change the result.
+ready() { xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null | grep -q 'window id'; }
+wait_for 100 ready || { echo "stress: FAIL: rwm did not start"; exit 1; }
 for _ in 1 2 3 4; do
     "$CLIENT" >/dev/null 2>&1 &
     PIDS="$! $PIDS"
 done
-sleep 1
+managed() { [ "$(xprop -root _NET_CLIENT_LIST 2>/dev/null | grep -o '0x[0-9a-f]*' | wc -l)" -ge 4 ]; }
+wait_for 100 managed || { echo "stress: FAIL: the test windows were not managed"; exit 1; }
 
 rss_kib() { awk '/^VmRSS:/{print $2}' "/proc/$1/status" 2>/dev/null || echo 0; }
 fd_count() { ls "/proc/$1/fd" 2>/dev/null | wc -l; }

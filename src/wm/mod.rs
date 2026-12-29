@@ -242,6 +242,9 @@ pub struct Wm {
     pub running: bool,
     /// Caught event-loop panics within the current window (see `run`).
     panic_count: u32,
+    /// Bar monitor and x coordinate under the pointer.
+    pub(crate) hover: Option<(usize, i32)>,
+    pub(crate) screen_time: crate::screen_time::ScreenTime,
     panic_window_start: Instant,
     /// Last orphan tray-icon adoption scan (see `adopt_orphaned_icons`).
     tray_orphan_scan_at: Option<Instant>,
@@ -376,6 +379,11 @@ impl Wm {
         let randr = Self::query_randr(&conn);
 
         let bar_win = conn.generate_id()?;
+        // A restarted rwm carries on from the published screen-on total.
+        let screen_time = crate::screen_time::ScreenTime::starting_at(
+            crate::screen_time::read(&conn, root).unwrap_or(0),
+            Instant::now(),
+        );
         let monitor = Self::initial_monitor(config, screen_rect, bar_win);
 
         let mut wm = Self {
@@ -397,6 +405,8 @@ impl Wm {
             wm_check,
             running: true,
             panic_count: 0,
+            hover: None,
+            screen_time,
             panic_window_start: Instant::now(),
             tray_orphan_scan_at: None,
             randr,
@@ -742,6 +752,16 @@ impl Wm {
             Action::Calendar => self.spawn_calendar(),
             Action::Network => self.spawn_network(),
             Action::Volume => self.spawn_volume(),
+            Action::VolumeStep(step) => self.spawn(if step > 0 {
+                crate::config::VOL_UP
+            } else {
+                crate::config::VOL_DOWN
+            }),
+            Action::BrightnessStep(step) => self.spawn(if step > 0 {
+                crate::config::BRIGHTER
+            } else {
+                crate::config::DIMMER
+            }),
             Action::Battery => self.spawn_battery(),
             Action::Power => self.spawn_power(),
             Action::Bluetooth => self.spawn_bluetooth(),
@@ -945,3 +965,5 @@ fn normalize_rects(mut rects: Vec<Rect>) -> Vec<Rect> {
 #[cfg(test)]
 #[path = "tests.rs"]
 mod tests;
+#[cfg(test)]
+mod x_tests;

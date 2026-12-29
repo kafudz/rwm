@@ -135,6 +135,10 @@ pub enum Action {
     Network,
     /// Open the volume slider popup.
     Volume,
+    /// Scroll wheel over the volume icon: one step up (1) or down (-1).
+    VolumeStep(i8),
+    /// Scroll wheel over the battery icon: brightness up (1) or down (-1).
+    BrightnessStep(i8),
     /// Open the battery popup.
     Battery,
     /// Open the power popup from the power button.

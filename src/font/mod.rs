@@ -328,7 +328,7 @@ impl FontSet {
             "Symbols Nerd Font".to_string(),
             "Symbols Nerd Font Mono".to_string(),
             "VictorMono Nerd Font".to_string(),
-            "JetBrainsMono Nerd Font".to_string(),
+            "RobotoMono Nerd Font".to_string(),
             "monospace".to_string(),
             "sans-serif".to_string(),
             "DejaVu Sans".to_string(),

@@ -615,7 +615,10 @@ impl Compositor {
         // Issue PresentPixmap directly so `wait_fence` is actually transmitted.
         // The `present::present_pixmap_region` helper hard-codes it to NONE,
         // which silently discards the GPU ordering established above.
-        conn.present_pixmap(
+        // The request is not `check()`ed: that would cost a round trip on every
+        // frame. A rejection arrives as an error event carrying this sequence
+        // number, which `observe` matches.
+        let request = conn.present_pixmap(
             self.overlay,
             self.buffers[buffer_idx].pixmap,
             self.serial,
@@ -631,8 +634,10 @@ impl Compositor {
             0,
             0,
             &[],
-        )?
-        .check()?;
+        )?;
+        self.present_sequence = Some(request.sequence_number());
+        drop(request);
+        conn.flush()?;
 
         if update != x11rb::NONE {
             let _ = conn.xfixes_destroy_region(update);

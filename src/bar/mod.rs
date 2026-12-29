@@ -782,7 +782,12 @@ impl Bar {
                 // flashing the background before the next Present.
                 .backing_store(BackingStore::ALWAYS)
                 .override_redirect(1)
-                .event_mask(EventMask::EXPOSURE | EventMask::BUTTON_PRESS),
+                .event_mask(
+                    EventMask::EXPOSURE
+                        | EventMask::BUTTON_PRESS
+                        | EventMask::POINTER_MOTION
+                        | EventMask::LEAVE_WINDOW,
+                ),
         )?;
         // The class hint identifies the bar for rules and external tools.
         conn.change_property(

@@ -258,6 +258,14 @@ fn push_brightness(lines: &mut Vec<Line>, panel: Panel) {
         ));
         lines.push(line(Kind::BrightnessSlider, "", ""));
     }
+    if let Some(seconds) = panel.screen_on {
+        lines.push(line_detail(
+            Kind::ScreenTime,
+            ICON_SCREEN,
+            "Screen on",
+            crate::screen_time::format(seconds),
+        ));
+    }
 }
 
 fn push_battery(lines: &mut Vec<Line>, panel: Panel) {
@@ -484,6 +492,7 @@ mod tests {
             bright: Some(50),
             battery: parse_battery("73", "Discharging"),
             wifi_enabled: None,
+            screen_on: Some(3600),
         };
         let power = build_popup(PopupMode::Power, None, &[], panel, &[], None, None);
         assert!(power.iter().all(|line| !matches!(

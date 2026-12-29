@@ -121,6 +121,7 @@ pub fn run(mode: PopupMode, invocation: CalendarInvocation) -> Result<()> {
             bright,
             battery,
             wifi_enabled,
+            screen_on: want_brightness.then(read_screen_on).flatten(),
         };
         (devices, aps, panel, outputs, bt)
     });
@@ -229,6 +230,7 @@ pub fn run(mode: PopupMode, invocation: CalendarInvocation) -> Result<()> {
             bright: None,
             battery: None,
             wifi_enabled: None,
+            screen_on: None,
         };
         draw(
             PopupSurface {
@@ -527,4 +529,11 @@ pub fn run(mode: PopupMode, invocation: CalendarInvocation) -> Result<()> {
         | None => {}
     }
     Ok(())
+}
+
+/// Screen-on time published by the running window manager.
+fn read_screen_on() -> Option<u64> {
+    let (conn, screen) = RustConnection::connect(None).ok()?;
+    let root = conn.setup().roots.get(screen)?.root;
+    crate::screen_time::read(&conn, root)
 }

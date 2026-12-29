@@ -1,7 +1,7 @@
 #!/bin/sh
 # Manual runtime checks for rwm on a live X session (run from a terminal
 # inside it). Nothing here is destructive; it reports PASS/FAIL per check.
-# Needs: xdotool, xrandr, journalctl (or set RWM_LOG to a log file).
+# Needs: xdotool, xprop, Xvfb, xrandr, journalctl (or set RWM_LOG to a log file).
 set -u
 fail=0
 pass() { printf 'PASS  %s\n' "$1"; }
@@ -11,13 +11,17 @@ log() { if [ -n "${RWM_LOG:-}" ]; then cat "$RWM_LOG"; else journalctl --user -b
 pid=$(pgrep -x rwm | head -n1)
 [ -n "$pid" ] && pass "rwm running (pid $pid)" || { bad "rwm not running"; exit 1; }
 
-# 1. zombie cleanup: no defunct direct children of rwm after launching and
-#    closing a few short-lived programs.
-for _ in 1 2 3 4 5; do (setsid true >/dev/null 2>&1 &) ; done
-sh -c 'exit 0' & wait
-sleep 1
+# 1. child reaping. A shell started here is not a child of rwm, so it proves
+#    nothing. reaper-test.sh has the running binary launch, inherit and reap
+#    its own children on a private Xvfb; then look for zombies in this session.
+"$(dirname "$0")/reaper-test.sh" "/proc/$pid/exe"
+case $? in
+0) pass "rwm reaps the children it launches and inherits" ;;
+77) printf 'SKIP  child reaper test (install Xvfb, xdotool and xprop)\n' ;;
+*) bad "child reaper test failed" ;;
+esac
 z=$(ps -o stat= --ppid "$pid" | grep -c '^Z')
-[ "$z" -eq 0 ] && pass "no zombie children of rwm" || bad "$z zombie children of rwm"
+[ "$z" -eq 0 ] && pass "no zombie children in this session" || bad "$z zombie children of rwm"
 
 # 2. resize: drag-resize the active window with the keyboard-free xdotool path
 #    and confirm the compositor did not disable itself.

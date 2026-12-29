@@ -20,7 +20,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 # Only the X11 protocol extensions used by this crate are enabled.
 # `present` drives tear-free, vsynced frame swaps.
 # `composite`/`damage`/`render`/`shape` implement the built-in compositor.
-x11rb = { version = "0.13", features = ["image", "randr", "composite", "damage", "xfixes", "dri3", "present", "render", "shape", "sync", "xkb"] }
+x11rb = { version = "0.13", features = ["image", "randr", "composite", "damage", "xfixes", "dri3", "present", "render", "shape", "sync", "xkb", "dpms"] }
 # Screen-locker PAM authentication. pam-sys is alpha and runs bindgen at
 # build time, so building needs clang and the libpam headers (see README).
 pam = "0.8.0"

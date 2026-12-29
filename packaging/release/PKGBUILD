@@ -46,7 +46,8 @@ options=('!strip' '!lto' '!debug')
 _repo=${_repo:-$url.git}
 # Immutable release tag matching pkgver (bump-version.sh keeps pkgver in
 # lockstep with the vX.Y.Z tag); checksums are SKIP for the VCS source.
-source=("$pkgname::git+$_repo#tag=v$pkgver")
+# The Release workflow sets _ref=commit=<sha> to build exactly what CI tested.
+source=("$pkgname::git+$_repo#${_ref:-tag=v$pkgver}")
 sha256sums=('SKIP')
 
 prepare() {

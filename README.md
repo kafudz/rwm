@@ -73,7 +73,7 @@ makepkg's work directory there would be `src/`, the Rust sources.
 ## Runtime dependencies
 
 Required: an X11 server (Xorg or compatible) and system fonts (`fontdb`
-scans them; a Nerd Font such as JetBrainsMono Nerd Font is recommended for
+scans them; a Nerd Font such as RobotoMono Nerd Font is recommended for
 the bar icons). There is no Xlib/libX11 dependency — the X protocol is
 pure Rust via `x11rb`. Building needs `cargo`/`rustc` plus `clang` and
 the libpam headers for the locker's PAM bindings (see Build below).
@@ -117,6 +117,17 @@ short-lived child, so no external menu/dmenu binary is required:
   battery state.
 - **Power** (click the right-edge power button): lock, log out, reboot, and
   shut down.
+
+## Window placement and the bar
+
+- New windows open floating in the middle of the monitor
+  (`center_new_windows`); `Mod+Shift+space` tiles the focused one. Dialogs
+  open over their parent window.
+- Bar items light up under the pointer. The scroll wheel changes the volume on
+  the volume icon and the brightness on the battery icon.
+- Caps Lock sits left of the network icon (`caps_before_network`).
+- The system popup shows screen-on time for this X session. It is sampled once
+  a minute and counts neither suspend nor DPMS-off time.
 
 ## Configure
 
@@ -228,6 +239,11 @@ Live-session validation is still required for release candidates:
    compare the reported RSS/open-FD values. No known release-blocking defect
    should remain; document any hardware-specific limitation in the release
    notes.
+
+`contrib/reaper-test.sh ./target/release/rwm` checks that rwm reaps the
+children it launches, inherits across exec and keeps across a restart.
+`contrib/resource-check.sh 60` samples CPU, memory, descriptors and zombies of
+the running session.
 
 ## Release requirements
 

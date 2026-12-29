@@ -593,7 +593,7 @@ fn title_truncation_ellipsizes_to_fit() {
     use super::draw::truncate_to_width;
     // Widths via a fixed-size parse: use the real font when available,
     // otherwise the helper still must not panic on tiny budgets.
-    if let Ok(font) = FontSet::load("JetBrainsMono Nerd Font:size=16") {
+    if let Ok(font) = FontSet::load("RobotoMono Nerd Font:size=16") {
         let full = font.text_width("hello world");
         let cut = truncate_to_width(&font, "hello world", 40);
         assert!(font.text_width(&cut) <= 40, "{cut:?} too wide");

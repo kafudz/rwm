@@ -39,6 +39,7 @@ pub mod network;
 pub mod power;
 pub mod present;
 pub mod rules;
+pub mod screen_time;
 pub mod session;
 pub mod systray;
 pub mod util;

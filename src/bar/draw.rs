@@ -28,6 +28,8 @@ pub struct BarDraw<'a> {
     pub network_text: &'a str,
     pub network_span: Option<(i32, u32)>,
     pub active_popup: Option<PopupAnchor>,
+    /// Box `(x, width)` of the item under the pointer, drawn lit.
+    pub hover: Option<(i32, u32)>,
 }
 
 /// Outcome of `draw_network_labels`: the label cluster's left edge, the
@@ -102,6 +104,7 @@ impl Bar {
             network_text,
             network_span,
             active_popup,
+            hover,
         } = ctx;
         if !monitor.showbar {
             return Ok(());
@@ -224,6 +227,9 @@ impl Bar {
         let (clock_span, dynamic_layout) = state.compute_clock_span(x, right_limit, center_caps);
         let clock_overline = state.draw_clock(x, clock_span, dynamic_layout);
         state.draw_overlines(clock_overline, status_overline);
+        if let Some(span) = hover {
+            light_span(state.pixels.as_mut_slice(), width, span);
+        }
 
         if self.translucent {
             premultiply_frame(state.pixels.as_mut_slice(), config.bar_opacity);
@@ -688,7 +694,7 @@ impl DrawState<'_> {
                 .status_icon_prefix_spans(net, status_x, tray, config, caps_lock);
             let (caps_x, caps_sz) = caps;
             if !center_caps && caps_lock && caps_x >= x && config.theme.show_caps {
-                let glyph_color = c.sel_bg;
+                let glyph_color = c.sel_border;
                 if let Some(glyph) = CAPS_ICON.chars().next() {
                     self.bar.font.draw_icon_at_baseline(
                         Canvas::new(&mut *self.pixels, width, height),
@@ -941,6 +947,29 @@ impl DrawState<'_> {
                 config.theme.overline_height,
                 color,
             );
+        }
+    }
+}
+
+/// Mix a column of the finished frame toward white, so the hovered item
+/// stands out whatever it draws.
+pub(crate) fn light_span(pixels: &mut [u32], width: u32, (x, w): (i32, u32)) {
+    let width = width as usize;
+    if width == 0 {
+        return;
+    }
+    let from = usize::try_from(x.max(0)).unwrap_or(0).min(width);
+    let to = usize::try_from(i64::from(x) + i64::from(w))
+        .unwrap_or(0)
+        .min(width);
+    let lift = |v: u32| v + (255 - v) * 15 / 100;
+    for row in pixels.chunks_exact_mut(width) {
+        for pixel in &mut row[from..to.max(from)] {
+            let p = *pixel;
+            *pixel = (p & 0xff00_0000)
+                | (lift((p >> 16) & 0xff) << 16)
+                | (lift((p >> 8) & 0xff) << 8)
+                | lift(p & 0xff);
         }
     }
 }

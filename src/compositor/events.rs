@@ -46,11 +46,28 @@ impl Compositor {
     /// Feed one X event to the compositor. Call this exactly once per event:
     /// the grab loops observe events themselves and must hand them to the
     /// policy-only dispatcher afterwards, not back through `dispatch`.
+    /// True when `error` answers the last frame handed to Present. Errors name
+    /// their request by the low 16 bits of its sequence number.
+    fn rejects_last_present(&self, error: &x11rb::x11_utils::X11Error) -> bool {
+        self.present_sequence
+            .is_some_and(|sequence| sequence as u16 == error.sequence)
+            && error.extension_name.as_deref() == Some("Present")
+    }
+
     pub fn observe(&mut self, conn: &RustConnection, event: &Event) {
         if !self.active {
             return;
         }
         match event {
+            Event::Error(e) if self.rejects_last_present(e) => {
+                self.present_sequence = None;
+                self.pending_serial = None;
+                self.pending_since = None;
+                self.fail(
+                    conn,
+                    &format!("Present rejected a frame: {:?}", e.error_kind),
+                );
+            }
             Event::DamageNotify(e) => {
                 if self.damage_index.contains_key(&e.damage) {
                     // The client has drawn since its window was resized.

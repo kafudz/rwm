@@ -293,6 +293,14 @@ fn tray_icon_y(bar_height: u32, icon_height: u32, text_center_y: i32) -> i32 {
 /// every tray refresh issue more X requests.
 const MAX_TRAY_ICONS: usize = 64;
 
+/// The bar colour with full alpha. A 32-bit icon (Qt applications such as
+/// ZapZap) is blended over the tray; without alpha its background adds the
+/// colour a second time and shows as a lighter square. 24-bit windows ignore
+/// the top byte.
+fn icon_background(rgb: u32) -> u32 {
+    rgb | 0xff00_0000
+}
+
 /// Whether an icon window's current geometry differs from the refresh
 /// target, i.e. whether a `ConfigureWindow` is needed. Comparing the
 /// geometry first avoids no-op configure requests: those still emit
@@ -364,7 +372,7 @@ impl Systray {
             WindowClass::INPUT_OUTPUT,
             x11rb::COPY_FROM_PARENT,
             &CreateWindowAux::new()
-                .background_pixel(config.colors.norm_bg)
+                .background_pixel(icon_background(config.colors.norm_bg))
                 .override_redirect(1)
                 .event_mask(EventMask::BUTTON_PRESS | EventMask::EXPOSURE),
         )?;
@@ -463,7 +471,7 @@ impl Systray {
         conn.change_window_attributes(
             window,
             &ChangeWindowAttributesAux::new()
-                .background_pixel(config.colors.norm_bg)
+                .background_pixel(icon_background(config.colors.norm_bg))
                 .event_mask(
                     EventMask::STRUCTURE_NOTIFY
                         | EventMask::PROPERTY_CHANGE
@@ -909,7 +917,8 @@ impl Systray {
             if stale || !viewable {
                 conn.change_window_attributes(
                     icon.window,
-                    &ChangeWindowAttributesAux::new().background_pixel(config.colors.norm_bg),
+                    &ChangeWindowAttributesAux::new()
+                        .background_pixel(icon_background(config.colors.norm_bg)),
                 )
                 .ok();
                 conn.map_window(icon.window).ok();

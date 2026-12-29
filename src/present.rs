@@ -170,6 +170,35 @@ fn compositor_running(conn: &RustConnection) -> bool {
     })
 }
 
+/// Handle an asynchronous error from a Present request made by
+/// [`put_image`], whose cookie is dropped to avoid a round trip per frame.
+/// Returns true when Present has just been given up on, so the caller should
+/// redraw with `PutImage`.
+pub fn note_error(error: &x11rb::x11_utils::X11Error) -> bool {
+    use x11rb::protocol::ErrorKind;
+
+    if error.extension_name.as_deref() != Some("Present") {
+        return false;
+    }
+    // A bar window or pixmap destroyed while its request was in flight says
+    // nothing about Present itself.
+    if matches!(
+        error.error_kind,
+        ErrorKind::Window | ErrorKind::Drawable | ErrorKind::Pixmap
+    ) {
+        tracing::debug!(?error, "Present request outlived its target");
+        return false;
+    }
+    if PRESENT_FAILED.swap(true, Ordering::Relaxed) {
+        return false;
+    }
+    tracing::warn!(
+        ?error,
+        "Present rejected a request, falling back to PutImage"
+    );
+    true
+}
+
 /// Set once a Present request has been rejected; later frames go straight to
 /// `PutImage` instead of retrying a broken extension.
 static PRESENT_FAILED: AtomicBool = AtomicBool::new(false);
@@ -187,4 +216,38 @@ pub fn available(conn: &RustConnection) -> bool {
             conn.extension_information(x11rb::protocol::present::X11_EXTENSION_NAME),
             Ok(Some(_))
         )
+}
+
+#[cfg(test)]
+mod x_tests {
+    use super::*;
+    use x11rb::protocol::Event;
+
+    #[test]
+    #[ignore = "needs an X server"]
+    fn a_dropped_present_cookie_still_reports_its_error() {
+        let (conn, screen) = x11rb::connect(None).expect("an X server");
+        let root = conn.setup().roots[screen].root;
+        conn.extension_information(x11rb::protocol::present::X11_EXTENSION_NAME)
+            .unwrap()
+            .expect("Present");
+        // An update region that does not exist: rejected by Present itself.
+        let bogus = conn.generate_id().unwrap();
+        let pixmap = conn.generate_id().unwrap();
+        conn.create_pixmap(conn.setup().roots[screen].root_depth, pixmap, root, 1, 1)
+            .unwrap();
+        present_pixmap_region(&conn, root, pixmap, 1, bogus, 0, 0).unwrap();
+        conn.get_input_focus().unwrap().reply().unwrap();
+        let error = loop {
+            match conn.poll_for_event().unwrap() {
+                Some(Event::Error(error)) => break error,
+                Some(_) => {}
+                None => panic!("the error was lost"),
+            }
+        };
+        PRESENT_FAILED.store(false, Ordering::Relaxed);
+        assert!(note_error(&error), "{error:?}");
+        assert!(!note_error(&error), "reported twice");
+        PRESENT_FAILED.store(false, Ordering::Relaxed);
+    }
 }

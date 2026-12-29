@@ -27,11 +27,11 @@ const GRAY2: u32 = rgb(0x44, 0x44, 0x44);
 const GRAY4: u32 = rgb(0xee, 0xee, 0xee);
 const CYAN: u32 = rgb(0x00, 0x55, 0x77);
 
-const VOL_UP: &[&str] = &["pactl", "set-sink-volume", "@DEFAULT_SINK@", "+5%"];
-const VOL_DOWN: &[&str] = &["pactl", "set-sink-volume", "@DEFAULT_SINK@", "-5%"];
+pub const VOL_UP: &[&str] = &["pactl", "set-sink-volume", "@DEFAULT_SINK@", "+5%"];
+pub const VOL_DOWN: &[&str] = &["pactl", "set-sink-volume", "@DEFAULT_SINK@", "-5%"];
 const VOL_MUTE: &[&str] = &["pactl", "set-sink-mute", "@DEFAULT_SINK@", "toggle"];
-const BRIGHTER: &[&str] = &["brightnessctl", "set", "10%+"];
-const DIMMER: &[&str] = &["brightnessctl", "set", "10%-"];
+pub const BRIGHTER: &[&str] = &["brightnessctl", "set", "10%+"];
+pub const DIMMER: &[&str] = &["brightnessctl", "set", "10%-"];
 pub const DEFAULT_TERMINAL: &str = "xterm";
 /// Optional second terminal used automatically when `DEFAULT_TERMINAL` is not
 /// installed. Both xterm and vexterm accept the `-T` and `-e` flags used by
@@ -121,6 +121,12 @@ pub struct Config {
     pub shadows: bool,
     /// Fade newly opened windows in (compositor only).
     pub animations: bool,
+    /// Open every newly launched window floating in the middle of the monitor.
+    /// `Mod+Shift+space` puts the focused one into the tiled layout.
+    pub center_new_windows: bool,
+    /// Keep the Caps Lock indicator directly left of the network icon instead
+    /// of grouping it with the clock.
+    pub caps_before_network: bool,
     pub show_bar: bool,
     /// Hide tags with no windows in the bar (the selected tag always shows).
     /// Seeds the runtime toggle (`Action::ToggleVacantTags`).
@@ -251,7 +257,9 @@ impl Config {
     /// Whether Caps Lock is part of the same dynamically centred group as the
     /// clock. The legacy after-Caps mode remains available as an override.
     pub fn caps_lock_centered_with_clock(&self) -> bool {
-        self.dynamic_center_module && !self.systray_after_caps_lock_active()
+        self.dynamic_center_module
+            && !self.caps_before_network
+            && !self.systray_after_caps_lock_active()
     }
 
     /// UI scale derived from the configured bar height. Font sizes, icon cells,
@@ -529,6 +537,8 @@ pub const DEFAULT_CONFIG: Config = Config {
     compositor: true,
     shadows: true,
     animations: true,
+    center_new_windows: true,
+    caps_before_network: true,
     show_bar: true,
     hide_vacant_tags: false,
     top_bar: true,
@@ -570,10 +580,10 @@ pub const DEFAULT_CONFIG: Config = Config {
     dpi: DEFAULT_DPI,
     bar_height: BASE_BAR_HEIGHT,
     status_gap: 7,
-    font: "JetBrainsMono Nerd Font:size=16",
-    workspace_font: "JetBrainsMono Nerd Font:size=16",
+    font: "RobotoMono Nerd Font:size=16",
+    workspace_font: "RobotoMono Nerd Font:size=16",
     workspace_font_size: Some(16.0),
-    layout_font: "JetBrainsMono Nerd Font:size=16",
+    layout_font: "RobotoMono Nerd Font:size=16",
     colors: Colors {
         norm_fg: GRAY4,
         norm_bg: GRAY1,
@@ -770,13 +780,25 @@ pub const DEFAULT_CONFIG: Config = Config {
             click: Click::Volume,
             mods: 0,
             button: 4,
-            action: Action::Volume,
+            action: Action::VolumeStep(1),
+        },
+        ButtonBinding {
+            click: Click::Battery,
+            mods: 0,
+            button: 4,
+            action: Action::BrightnessStep(1),
         },
         ButtonBinding {
             click: Click::Volume,
             mods: 0,
             button: 5,
-            action: Action::Volume,
+            action: Action::VolumeStep(-1),
+        },
+        ButtonBinding {
+            click: Click::Battery,
+            mods: 0,
+            button: 5,
+            action: Action::BrightnessStep(-1),
         },
     ],
 };
@@ -794,16 +816,13 @@ mod tests {
         assert_eq!(DEFAULT_CONFIG.bar_height, BASE_BAR_HEIGHT);
         assert_eq!(DEFAULT_CONFIG.master_factor, 0.50);
         assert_eq!(DEFAULT_CONFIG.refresh_rate, 60);
-        assert_eq!(DEFAULT_CONFIG.font, "JetBrainsMono Nerd Font:size=16");
+        assert_eq!(DEFAULT_CONFIG.font, "RobotoMono Nerd Font:size=16");
         assert_eq!(
             DEFAULT_CONFIG.workspace_font,
-            "JetBrainsMono Nerd Font:size=16"
+            "RobotoMono Nerd Font:size=16"
         );
         assert_eq!(DEFAULT_CONFIG.workspace_font_size, Some(16.0));
-        assert_eq!(
-            DEFAULT_CONFIG.layout_font,
-            "JetBrainsMono Nerd Font:size=16"
-        );
+        assert_eq!(DEFAULT_CONFIG.layout_font, "RobotoMono Nerd Font:size=16");
         assert_eq!(DEFAULT_CONFIG.systray_icon_size, 16);
         const {
             assert!(!DEFAULT_CONFIG.systray_after_caps_lock);
@@ -811,7 +830,7 @@ mod tests {
             assert!(DEFAULT_CONFIG.dynamic_center_module);
             assert!(DEFAULT_CONFIG.systray_before_network);
         }
-        assert!(DEFAULT_CONFIG.caps_lock_centered_with_clock());
+        assert!(!DEFAULT_CONFIG.caps_lock_centered_with_clock());
         assert_eq!(DEFAULT_CONFIG.systray_spacing, 12);
         assert_eq!(DEFAULT_CONFIG.systray_network_gap, 10);
         assert_eq!(DEFAULT_CONFIG.rules.len(), 2);
@@ -822,6 +841,8 @@ mod tests {
     #[test]
     fn caps_lock_joins_the_clock_only_in_dynamic_centred_mode() {
         let mut config = DEFAULT_CONFIG;
+        assert!(!config.caps_lock_centered_with_clock());
+        config.caps_before_network = false;
         assert!(config.caps_lock_centered_with_clock());
 
         config.dynamic_center_module = false;

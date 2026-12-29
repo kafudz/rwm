@@ -37,6 +37,10 @@ pub struct Atoms {
     pub net_wm_window_type: Atom,
     pub net_wm_window_type_dock: Atom,
     pub net_wm_window_type_dialog: Atom,
+    /// Types whose windows choose their own position: menus, tooltips and the
+    /// like.
+    pub self_placed_types: [Atom; 8],
+    pub screen_on_secs: Atom,
     pub net_wm_desktop: Atom,
     pub net_close_window: Atom,
     pub net_supporting_wm_check: Atom,
@@ -98,6 +102,17 @@ impl Atoms {
             net_wm_window_type: intern(conn, b"_NET_WM_WINDOW_TYPE")?,
             net_wm_window_type_dock: intern(conn, b"_NET_WM_WINDOW_TYPE_DOCK")?,
             net_wm_window_type_dialog: intern(conn, b"_NET_WM_WINDOW_TYPE_DIALOG")?,
+            screen_on_secs: intern(conn, crate::screen_time::PROPERTY)?,
+            self_placed_types: [
+                intern(conn, b"_NET_WM_WINDOW_TYPE_MENU")?,
+                intern(conn, b"_NET_WM_WINDOW_TYPE_POPUP_MENU")?,
+                intern(conn, b"_NET_WM_WINDOW_TYPE_DROPDOWN_MENU")?,
+                intern(conn, b"_NET_WM_WINDOW_TYPE_TOOLTIP")?,
+                intern(conn, b"_NET_WM_WINDOW_TYPE_NOTIFICATION")?,
+                intern(conn, b"_NET_WM_WINDOW_TYPE_COMBO")?,
+                intern(conn, b"_NET_WM_WINDOW_TYPE_UTILITY")?,
+                intern(conn, b"_NET_WM_WINDOW_TYPE_TOOLBAR")?,
+            ],
             net_wm_desktop: intern(conn, b"_NET_WM_DESKTOP")?,
             net_close_window: intern(conn, b"_NET_CLOSE_WINDOW")?,
             net_supporting_wm_check: intern(conn, b"_NET_SUPPORTING_WM_CHECK")?,

@@ -99,6 +99,15 @@ impl Wm {
         (mon_idx, tags, trans)
     }
 
+    /// Menus, tooltips and notifications that reach the WM keep the position
+    /// their application gave them.
+    fn places_itself(&self, window: Window) -> bool {
+        self.atoms
+            .get_u32(&self.conn, window, self.atoms.net_wm_window_type)
+            .iter()
+            .any(|t| self.atoms.self_placed_types.contains(t))
+    }
+
     fn window_type_flags(&self, window: Window) -> (bool, bool) {
         let window_types = self
             .atoms
@@ -202,8 +211,14 @@ impl Wm {
     /// first map, and the compositor is told about the move so its cached
     /// entry (created by sync_tree) matches the server geometry and the
     /// first frame damages the centred rect, not the spawn corner.
-    fn center_new_floating(&mut self, window: Window, key: usize, mon_idx: usize) {
-        if mon_idx >= self.monitors.len() {
+    fn center_new_floating(
+        &mut self,
+        window: Window,
+        key: usize,
+        mon_idx: usize,
+        parent: Option<Window>,
+    ) {
+        if mon_idx >= self.monitors.len() || self.places_itself(window) {
             return;
         }
         let area = self.monitors[mon_idx].geometry;
@@ -212,7 +227,14 @@ impl Wm {
             if !client.is_floating || client.is_fullscreen || self.restoring {
                 return;
             }
-            Rect::centered_origin(area, client.geom.w, client.geom.h)
+            // A dialog opens over the window it belongs to, kept on screen.
+            let anchor = parent
+                .and_then(|w| self.client_key(w))
+                .map_or(area, |p| self.clients[p].geom);
+            let (x, y) = Rect::centered_origin(anchor, client.geom.w, client.geom.h);
+            let max_x = crate::util::sat_i32(area.right() - i64::from(client.geom.w));
+            let max_y = crate::util::sat_i32(area.bottom() - i64::from(client.geom.h));
+            (x.min(max_x).max(area.x), y.min(max_y).max(area.y))
         };
         self.clients[key].geom.x = x;
         self.clients[key].geom.y = y;
@@ -272,6 +294,7 @@ impl Wm {
         client.is_fixed = client.hints.is_fixed();
         client.title = title;
         client.is_floating |= client.is_fixed;
+        client.is_floating |= self.config.center_new_windows && !self.restoring;
         let title_is_scratchpad = self.clients[key].title == crate::config::SCRATCHPAD_TITLE;
         self.claim_scratchpad(key, mon_idx, title_is_scratchpad);
 
@@ -291,7 +314,7 @@ impl Wm {
         }
         self.update_client_desktop(key);
 
-        self.center_new_floating(window, key, mon_idx);
+        self.center_new_floating(window, key, mon_idx, trans);
 
         self.map_client(window, key);
 

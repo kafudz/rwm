@@ -25,6 +25,7 @@ pub(super) fn is_section_start(kind: Kind) -> bool {
             | Kind::MicrophoneHeader
             | Kind::BatteryHeader
             | Kind::BrightnessHeader
+            | Kind::ScreenTime
             | Kind::OutputHeader
             | Kind::BluetoothHeader
             | Kind::PowerHeader
@@ -430,6 +431,7 @@ pub(super) fn draw(
             | Kind::MicrophoneHeader
             | Kind::BatteryHeader
             | Kind::BrightnessHeader
+            | Kind::ScreenTime
             | Kind::OutputHeader
             | Kind::OutputActive
             | Kind::BluetoothHeader

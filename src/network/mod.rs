@@ -156,6 +156,8 @@ pub const ICON_VOL_LOW: &str = "\u{f057f}";
 pub const ICON_VOL_MID: &str = "\u{f0580}";
 pub const ICON_VOL_HIGH: &str = "\u{f057e}";
 pub const ICON_BRIGHT: &str = "\u{f05a8}";
+/// nf-md-monitor.
+pub const ICON_SCREEN: &str = "\u{f0379}";
 pub const ICON_POWER: &str = "\u{f0425}";
 /// Separator between status items on the root-window status property. A
 /// non-whitespace separator preserves spaces inside connection names while
@@ -628,6 +630,8 @@ enum Kind {
     MicrophoneHeader,
     BatteryHeader,
     BrightnessHeader,
+    /// Read-only screen-on time under the brightness slider.
+    ScreenTime,
     Normal,
     Active,
     WifiAccessPoint,
@@ -930,6 +934,7 @@ struct Panel {
     bright: Option<u32>,
     battery: Option<Battery>,
     wifi_enabled: Option<bool>,
+    screen_on: Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

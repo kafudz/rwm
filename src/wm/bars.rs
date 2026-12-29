@@ -109,6 +109,10 @@ impl Wm {
             .active_popup
             .filter(|(idx, _)| *idx == mon_idx)
             .map(|(_, anchor)| anchor);
+        let hover = self
+            .hover
+            .filter(|(idx, _)| *idx == mon_idx)
+            .and_then(|(_, x)| self.hover_span(mon_idx, x));
         let conn = &self.conn;
         let _atoms = &self.atoms;
         let bar = &self.bar;
@@ -133,6 +137,7 @@ impl Wm {
             network_text: &self.network_text,
             network_span,
             active_popup,
+            hover,
         });
         // Do not raise the bar here: restacking it on every redraw generates
         // events that trigger another redraw. The bar is stacked once when it
@@ -143,6 +148,74 @@ impl Wm {
         if let Some(bar_window) = self.monitors.get(mon_idx).map(|mon| mon.bar_window) {
             if let Some(compositor) = self.compositor.as_mut() {
                 compositor.mark_window_dirty(bar_window);
+            }
+        }
+    }
+
+    /// Add the last clock tick to the screen-on total.
+    fn track_screen_time(&mut self) {
+        let on = crate::screen_time::screen_on(&self.conn);
+        let seconds = self.screen_time.advance(std::time::Instant::now(), on);
+        crate::screen_time::publish(&self.conn, self.root, self.atoms.screen_on_secs, seconds);
+    }
+
+    /// Box `(x, width)` of the clickable bar item under `x`, if any.
+    pub(crate) fn hover_span(&self, mon_idx: usize, x: i32) -> Option<(i32, u32)> {
+        let monitor = self.monitors.get(mon_idx)?;
+        let inside = |(sx, sw): (i32, u32)| x >= sx && i64::from(x) < i64::from(sx) + i64::from(sw);
+        let mut cursor = 0i32;
+        let menu = (0, self.bar.menu_button_width(self.config));
+        if inside(menu) {
+            return Some(menu);
+        }
+        cursor += crate::util::sat_i32(i64::from(menu.1));
+        if self.config.theme.show_tags {
+            let occupied = self.occupied_tags(mon_idx);
+            for (i, label) in self.config.tags.iter().enumerate() {
+                if !self.tag_is_drawn(mon_idx, 1u32 << i, occupied) {
+                    continue;
+                }
+                let w = self
+                    .bar
+                    .workspace_text_width(label)
+                    .saturating_add(self.bar.workspace_lrpad());
+                if inside((cursor, w)) {
+                    return Some((cursor, w));
+                }
+                cursor += crate::util::sat_i32(i64::from(w));
+            }
+        }
+        if self.config.theme.show_layout {
+            let w = self
+                .bar
+                .layout_text_width(monitor.layout().symbol())
+                .saturating_add(self.bar.layout_lrpad());
+            if inside((cursor, w)) {
+                return Some((cursor, w));
+            }
+        }
+        if let Some(span) = self.network_span(mon_idx).filter(|&s| inside(s)) {
+            let index = self
+                .bar
+                .status_label_index_at(span, &self.network_text, x)?;
+            return self.bar.status_label_span(span, &self.network_text, index);
+        }
+        self.center_module_layout_for_monitor(mon_idx)
+            .map(|layout| layout.clock_span)
+            .filter(|&s| inside(s))
+    }
+
+    /// Follow the pointer over a bar, redrawing only when the lit item changes.
+    pub(crate) fn set_hover(&mut self, hover: Option<(usize, i32)>) {
+        let lit = |wm: &Self, at: Option<(usize, i32)>| {
+            at.and_then(|(idx, x)| wm.hover_span(idx, x).map(|span| (idx, span)))
+        };
+        let before = lit(self, self.hover);
+        let after = lit(self, hover);
+        self.hover = hover;
+        if before != after {
+            for (idx, _) in [before, after].into_iter().flatten() {
+                self.draw_bar(idx);
             }
         }
     }
@@ -553,6 +626,7 @@ impl Wm {
         // that cadence, so redraw while any client is urgent even when the
         // clock text itself has not changed.
         self.urgent_blink = !self.urgent_blink;
+        self.track_screen_time();
         let text = crate::clock::bar_clock_text(self.caps_lock);
         let changed = text != self.clock_text;
         if changed {

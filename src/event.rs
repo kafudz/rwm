@@ -407,10 +407,26 @@ pub fn dispatch_policy(wm: &mut Wm, event: Event) {
                 wm.relayout_tray_and_bar();
             }
         }
-        Event::MotionNotify(_)
-        | Event::ButtonRelease(_)
-        | Event::FocusIn(_)
-        | Event::FocusOut(_) => {}
+        Event::MotionNotify(e) => {
+            if let Some(idx) = wm.monitors.iter().position(|m| m.bar_window == e.event) {
+                wm.set_hover(Some((idx, i32::from(e.event_x))));
+            }
+        }
+        Event::LeaveNotify(e) => {
+            if wm.monitors.iter().any(|m| m.bar_window == e.event) {
+                wm.set_hover(None);
+            }
+        }
+        // Errors of unchecked requests. The compositor matches its own frames
+        // in `observe`; this covers bars drawn through Present without one.
+        Event::Error(error) => {
+            if wm.compositor.is_none() && crate::present::note_error(&error) {
+                wm.draw_all_bars();
+            } else {
+                tracing::debug!(?error, "X11 request failed");
+            }
+        }
+        Event::ButtonRelease(_) | Event::FocusIn(_) | Event::FocusOut(_) => {}
         _ => {}
     }
 }

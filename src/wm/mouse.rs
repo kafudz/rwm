@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::util::clamp_u16;
-use x11rb::protocol::xproto::{CreateGCAux, Gravity, Rectangle};
+use x11rb::protocol::xproto::{CreateGCAux, Gravity, ImageFormat, Rectangle};
 
 /// Smallest width or height a mouse resize produces.
 const MIN_RESIZE: u32 = 32;
@@ -142,7 +142,7 @@ fn grown_area(old: (i32, i32, u32, u32), new: (u32, u32)) -> Vec<Rectangle> {
     .collect()
 }
 
-/// Paint the newly added parts of a resized window black.
+/// Paint the newly added parts of a resized window with `fill`.
 ///
 /// A client without a window background (mpv and most toolkits) leaves those
 /// parts as they were on screen: the old border and the wallpaper, which pile
@@ -153,6 +153,7 @@ fn clear_grown_area(
     win: Window,
     old: (i32, i32, u32, u32),
     new: (u32, u32),
+    fill: u32,
 ) {
     let strips = grown_area(old, new);
     if strips.is_empty() {
@@ -161,7 +162,7 @@ fn clear_grown_area(
     let Ok(gc) = conn.generate_id() else {
         return;
     };
-    let values = CreateGCAux::new().foreground(0).graphics_exposures(0);
+    let values = CreateGCAux::new().foreground(fill).graphics_exposures(0);
     if conn.create_gc(gc, win, &values).is_ok() {
         conn.poly_fill_rectangle(win, gc, &strips).ok();
         conn.free_gc(gc).ok();
@@ -248,6 +249,9 @@ impl Wm {
             .ok()
             .and_then(|cookie| cookie.reply().ok())
             .is_some_and(|a| a.bit_gravity == Gravity::BIT_FORGET);
+        // Newly added parts take the colour found near the window's corner, so a
+        // terminal or light application does not show black while redrawing.
+        let fill = self.corner_pixel(session.win, start);
         // The area every size of this drag has covered.
         let mut floor = start;
         self.drag_loop(
@@ -296,7 +300,7 @@ impl Wm {
                 };
                 // Before the compositor's damage reset below, so that this is
                 // not taken for the client's own redraw.
-                clear_grown_area(&wm.conn, s.win, drawn, (rect.w, rect.h));
+                clear_grown_area(&wm.conn, s.win, drawn, (rect.w, rect.h), fill);
                 floor = intersection(floor, rect);
                 shown = rect;
                 if let Some(compositor) = wm.compositor.as_mut() {
@@ -313,6 +317,18 @@ impl Wm {
             },
         );
         self.finish_drag(&session);
+    }
+
+    /// A pixel just inside the bottom-right corner of `win`, or black.
+    fn corner_pixel(&self, win: Window, size: Rect) -> u32 {
+        let x = i16::try_from(size.w.saturating_sub(3)).unwrap_or(0);
+        let y = i16::try_from(size.h.saturating_sub(3)).unwrap_or(0);
+        self.conn
+            .get_image(ImageFormat::Z_PIXMAP, win, x, y, 1, 1, u32::MAX)
+            .ok()
+            .and_then(|cookie| cookie.reply().ok())
+            .and_then(|image| image.data.get(..4)?.try_into().ok())
+            .map_or(0, u32::from_le_bytes)
     }
 
     /// Show which corner is being dragged. Failure keeps the old cursor.
