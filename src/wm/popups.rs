@@ -24,6 +24,22 @@ impl Wm {
         }
     }
 
+    /// Start `rwm --notifications`. It exits at once if there is no session
+    /// bus or another notification daemon already owns the name.
+    pub fn spawn_notification_server(&mut self) {
+        let exe = std::env::current_exe().unwrap_or_else(|_| "/proc/self/exe".into());
+        match Command::new(strip_deleted_suffix(exe))
+            .arg("--notifications")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::inherit())
+            .spawn()
+        {
+            Ok(child) => Self::track_child(child),
+            Err(e) => tracing::error!("failed to start the notification server: {e}"),
+        }
+    }
+
     /// Open the month-calendar popup beneath the actual clock position. The
     /// clock may shift dynamically when right-side controls need more room, so
     /// using the monitor midpoint here would desynchronise the popup from its

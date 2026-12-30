@@ -14,7 +14,7 @@ depends=('glibc' 'gcc-libs' 'pam')
 makedepends=('cargo' 'clang')
 checkdepends=('ttf-dejavu' 'fontconfig')
 optdepends=(
-  'dbus: lets services such as the file manager open windows'
+  'dbus: desktop notifications, and lets the file manager open windows'
   'xdg-utils: open folders and links from applications'
   'xdg-desktop-portal-gtk: file dialogs for browsers and sandboxed apps'
   'xorg-xrdb: rwm-session loads ~/.Xresources'

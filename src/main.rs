@@ -49,6 +49,11 @@ fn main() -> Result<()> {
         rwm::dpi::init();
         return network::run(mode, invocation);
     }
+    // The built-in notification server, started by the WM below.
+    if args.first().map(String::as_str) == Some("--notifications") {
+        rwm::dpi::init();
+        return rwm::notify::run();
+    }
     if !args.is_empty() {
         eprintln!("ignoring unknown rwm arguments: {}", args.join(" "));
     }
@@ -66,5 +71,6 @@ fn main() -> Result<()> {
         ..DEFAULT_CONFIG
     };
     let mut wm = Wm::new(Box::leak(Box::new(config)))?;
+    wm.spawn_notification_server();
     wm.run()
 }

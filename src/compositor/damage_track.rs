@@ -111,15 +111,23 @@ impl Compositor {
     }
 
     /// The client drew in a held window: show it once the drawing pauses.
-    pub(super) fn note_redraw(&mut self, window: Window, sequence: u16) {
-        let Some(hold) = self
-            .windows
-            .get_mut(&window)
-            .and_then(|entry| entry.held.as_mut())
-        else {
+    pub(super) fn note_redraw(
+        &mut self,
+        conn: &RustConnection,
+        window: Window,
+        sequence: u16,
+        rects: &[Rectangle],
+    ) {
+        let Some(entry) = self.windows.get_mut(&window) else {
             return;
         };
-        if (sequence.wrapping_sub(hold.after) as i16) < 0 {
+        let size = (entry.w, entry.h);
+        let Some(hold) = entry.held.as_mut() else {
+            return;
+        };
+        if (sequence.wrapping_sub(hold.after) as i16) < 0
+            || only_in_child(conn, window, size, rects)
+        {
             return;
         }
         let now = Instant::now();
@@ -350,4 +358,46 @@ impl Compositor {
             }
         }
     }
+}
+
+/// True when everything drawn lies inside one embedded child, such as a video
+/// surface. That says nothing about the window around it, which may still be
+/// blank. A child covering nearly the whole window is the content itself
+/// (terminals and several toolkits draw that way) and does not count.
+fn only_in_child(
+    conn: &RustConnection,
+    window: Window,
+    (width, height): (u16, u16),
+    rects: &[Rectangle],
+) -> bool {
+    let Some(tree) = conn.query_tree(window).ok().and_then(|c| c.reply().ok()) else {
+        return false;
+    };
+    let whole = u64::from(width) * u64::from(height);
+    tree.children.iter().any(|&child| {
+        let viewable = conn
+            .get_window_attributes(child)
+            .ok()
+            .and_then(|c| c.reply().ok())
+            .is_some_and(|a| {
+                a.map_state == MapState::VIEWABLE && a.class == WindowClass::INPUT_OUTPUT
+            });
+        if !viewable {
+            return false;
+        }
+        let Some(g) = conn.get_geometry(child).ok().and_then(|c| c.reply().ok()) else {
+            return false;
+        };
+        let outer = |v: u16| i32::from(v) + 2 * i32::from(g.border_width);
+        let (left, top) = (i32::from(g.x), i32::from(g.y));
+        let (right, bottom) = (left + outer(g.width), top + outer(g.height));
+        u64::from(g.width) * u64::from(g.height) * 10 < whole * 9
+            && rects.iter().all(|r| {
+                let (x, y) = (i32::from(r.x), i32::from(r.y));
+                x >= left
+                    && y >= top
+                    && x + i32::from(r.width) <= right
+                    && y + i32::from(r.height) <= bottom
+            })
+    })
 }

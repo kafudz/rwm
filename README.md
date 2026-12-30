@@ -118,6 +118,26 @@ short-lived child, so no external menu/dmenu binary is required:
 - **Power** (click the right-edge power button): lock, log out, reboot, and
   shut down.
 
+## Notifications
+
+rwm is its own notification daemon (`org.freedesktop.Notifications`), so
+`notify-send` and applications using libnotify work without dunst. Install
+`libnotify` for `notify-send`:
+
+```sh
+notify-send "Build finished" "All tests passed"
+notify-send -u critical "Battery low" "5% remaining"
+```
+
+Cards stack in the top-right corner. Left-click runs the default action (or a
+button) and closes the card; right-click dismisses it. Low urgency stays for
+4 s, normal for 6 s, and critical until dismissed, unless the sender sets its
+own time. Application icons, images, sounds and history are not shown.
+
+It needs a D-Bus session bus. If another daemon (dunst, mako, ...) already owns
+the name, rwm leaves it in charge; remove it from `~/.xinitrc` to use the
+built-in one.
+
 ## Window placement and the bar
 
 - New floating windows open in the middle of the monitor (`center_new_windows`),

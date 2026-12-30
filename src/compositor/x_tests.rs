@@ -1409,3 +1409,66 @@ fn repeated_buffer_starvation_fails_then_rebuilds() {
     assert!(comp.needs_restart(), "starvation never escalated");
     assert_presents(&conn);
 }
+
+/// A child window of `side` x `side` in `window`, filled with `CONTENT`.
+fn filled_child(client: &RustConnection, window: Window, gc: u32, side: u16) -> Window {
+    let child = client.generate_id().unwrap();
+    client
+        .create_window(
+            x11rb::COPY_DEPTH_FROM_PARENT,
+            child,
+            window,
+            0,
+            0,
+            side,
+            side,
+            0,
+            WindowClass::INPUT_OUTPUT,
+            x11rb::COPY_FROM_PARENT,
+            &CreateWindowAux::new(),
+        )
+        .unwrap();
+    client.map_window(child).unwrap();
+    draw(client, child, gc, side, side);
+    child
+}
+
+/// Veytune (and anything else with an embedded video) keeps drawing in a child
+/// window while its own surface is still blank after a resize.
+#[test]
+#[ignore = "needs an X server"]
+fn video_in_a_child_window_does_not_end_the_resize_hold() {
+    for copy_mode in [true, false] {
+        let (conn, mut comp, client, window, gc) = resized_before_redraw(copy_mode);
+        let root = comp.root;
+        let video = filled_child(&client, window, gc, 100);
+        for _ in 0..5 {
+            draw(&client, video, gc, 100, 100);
+            spin(&conn, &mut comp, Duration::from_millis(16));
+        }
+        assert!(comp.resize_pending(), "a video frame ended the hold");
+        assert_eq!(pixel(&conn, root, 150, 150), CONTENT, "blank window shown");
+        draw(&client, window, gc, 300, 300);
+        spin(&conn, &mut comp, Duration::from_millis(60));
+        assert!(
+            !comp.resize_pending(),
+            "the window's own redraw was ignored"
+        );
+        assert_eq!(pixel(&conn, root, 250, 250), CONTENT);
+        comp.shutdown(&conn);
+        client.destroy_window(window).unwrap();
+    }
+}
+
+/// Toolkits and terminals that draw everything into one full-size child must
+/// still be shown as soon as they redraw.
+#[test]
+#[ignore = "needs an X server"]
+fn drawing_in_a_full_size_child_ends_the_resize_hold() {
+    let (conn, mut comp, client, window, gc) = resized_before_redraw(true);
+    filled_child(&client, window, gc, 300);
+    spin(&conn, &mut comp, Duration::from_millis(60));
+    assert!(!comp.resize_pending());
+    comp.shutdown(&conn);
+    client.destroy_window(window).unwrap();
+}

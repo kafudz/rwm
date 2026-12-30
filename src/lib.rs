@@ -36,6 +36,7 @@ pub mod menu;
 pub mod modules;
 pub mod monitor;
 pub mod network;
+pub mod notify;
 pub mod power;
 pub mod present;
 pub mod rules;

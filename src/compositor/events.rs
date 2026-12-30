@@ -70,10 +70,6 @@ impl Compositor {
             }
             Event::DamageNotify(e) => {
                 if self.damage_index.contains_key(&e.damage) {
-                    // The client has drawn since its window was resized.
-                    if let Some(&drawn) = self.damage_index.get(&e.damage) {
-                        self.note_redraw(drawn, e.sequence);
-                    }
                     // Windows parked off-screen must not force a full render
                     // every refresh. Their damage still has to be subtracted
                     // so the watch re-arms when they return.
@@ -88,6 +84,12 @@ impl Compositor {
                     // event was generated, and everything a client paints
                     // before this subtract would otherwise never be repainted.
                     let parts = self.subtract_damage(conn, e.damage);
+                    // The client has drawn since its window was resized.
+                    if let Some(&drawn) = self.damage_index.get(&e.damage) {
+                        let fallback = [e.area];
+                        let rects = parts.as_deref().filter(|r| !r.is_empty());
+                        self.note_redraw(conn, drawn, e.sequence, rects.unwrap_or(&fallback));
+                    }
                     if visible {
                         match parts {
                             Some(rects) if !rects.is_empty() => {
@@ -371,14 +373,20 @@ impl Compositor {
         }
     }
 
-    /// Subtract the whole accumulated damage of `damage`. In copy mode the
-    /// subtracted rectangles are returned so none of them is lost.
+    /// Subtract the whole accumulated damage of `damage`. In copy mode, and
+    /// while a resized window is held, the subtracted rectangles are returned
+    /// so none of them is lost.
     pub(crate) fn subtract_damage(
         &self,
         conn: &RustConnection,
         damage: damage::Damage,
     ) -> Option<Vec<Rectangle>> {
-        if self.copy_mode && self.damage_parts != x11rb::NONE {
+        let held = self
+            .damage_index
+            .get(&damage)
+            .and_then(|window| self.windows.get(window))
+            .is_some_and(|entry| entry.held.is_some());
+        if (self.copy_mode || held) && self.damage_parts != x11rb::NONE {
             if conn
                 .damage_subtract(damage, x11rb::NONE, self.damage_parts)
                 .is_ok()
