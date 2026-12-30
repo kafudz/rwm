@@ -5,6 +5,7 @@
 
 mod cards;
 mod dbus;
+mod events;
 mod store;
 
 use std::time::Instant;
@@ -14,6 +15,7 @@ use rustix::event::{poll, PollFd, PollFlags, Timespec};
 
 use self::cards::{Cards, Click};
 use self::dbus::{Connection, Message, Reader, Writer};
+use self::events::Monitor;
 use self::store::{Request, Store, Urgency};
 
 const NAME: &str = "org.freedesktop.Notifications";
@@ -55,11 +57,12 @@ pub fn run() -> Result<()> {
     let owner = bus.call(&request)?.reader().u32()?;
     if owner != PRIMARY_OWNER && owner != ALREADY_OWNER {
         tracing::info!("another notification server is running; leaving it in charge");
-        return Ok(());
+        return forward_events(bus);
     }
 
     let mut cards = Cards::new()?;
     let mut store = Store::default();
+    let mut monitor = Monitor::new();
     loop {
         let mut changed = false;
         while let Some(message) = bus.next_message()? {
@@ -73,9 +76,17 @@ pub fn run() -> Result<()> {
                 changed |= handle_call(&mut bus, &mut store, &message)?;
             }
         }
-        for click in cards.events()? {
+        for request in monitor.poll(Instant::now()) {
+            let (_, dropped) = store.notify(request);
+            for id in dropped {
+                closed_signal(&mut bus, id, store::UNDEFINED)?;
+            }
             changed = true;
+        }
+        for click in cards.events()? {
+            changed |= !matches!(click, Click::Hover(..));
             match click {
+                Click::Hover(id, held) => store.hold(id, held, Instant::now()),
                 Click::Dismiss(id) => close(&mut bus, &mut store, id, store::DISMISSED)?,
                 Click::Action(id, key) => {
                     let mut body = Writer::default();
@@ -96,13 +107,10 @@ pub fn run() -> Result<()> {
             cards.sync(&store.visible(Instant::now()))?;
         }
 
-        let timeout = store.next_deadline().map(|deadline| {
-            let left = deadline.saturating_duration_since(Instant::now());
-            Timespec {
-                tv_sec: left.as_secs().min(3600) as i64,
-                tv_nsec: left.subsec_nanos().into(),
-            }
-        });
+        let wake = store
+            .next_deadline()
+            .map_or(monitor.next, |d| d.min(monitor.next));
+        let timeout = until(wake);
         // Events already read into x11rb's buffer would not wake the poll.
         if cards.has_queued()? {
             continue;
@@ -112,7 +120,7 @@ pub fn run() -> Result<()> {
             PollFd::new(&bus.stream, PollFlags::IN),
             PollFd::new(&x, PollFlags::IN),
         ];
-        match poll(&mut fds, timeout.as_ref()) {
+        match poll(&mut fds, Some(&timeout)) {
             Ok(_) | Err(rustix::io::Errno::INTR) => {}
             Err(error) => return Err(error.into()),
         }
@@ -120,6 +128,55 @@ pub fn run() -> Result<()> {
             bus.fill()?;
         }
     }
+}
+
+fn until(wake: Instant) -> Timespec {
+    let left = wake.saturating_duration_since(Instant::now());
+    Timespec {
+        tv_sec: left.as_secs().min(3600) as i64,
+        tv_nsec: left.subsec_nanos().into(),
+    }
+}
+
+/// Another daemon draws the notifications: send rwm's own events to it.
+fn forward_events(mut bus: Connection) -> Result<()> {
+    let mut monitor = Monitor::new();
+    loop {
+        for request in monitor.poll(Instant::now()) {
+            bus.send(&notify_call(&request))?;
+        }
+        while bus.next_message()?.is_some() {}
+        let mut fds = [PollFd::new(&bus.stream, PollFlags::IN)];
+        match poll(&mut fds, Some(&until(monitor.next))) {
+            Ok(_) | Err(rustix::io::Errno::INTR) => {}
+            Err(error) => return Err(error.into()),
+        }
+        if !fds[0].revents().is_empty() {
+            bus.fill()?;
+        }
+    }
+}
+
+fn notify_call(request: &Request) -> Message {
+    let mut body = Writer::default();
+    body.string(&request.app_name);
+    body.u32(request.replaces_id);
+    body.string("");
+    body.string(&request.summary);
+    body.string(&request.body);
+    body.array(4, |_| {});
+    body.array(8, |w| {
+        w.pad(8);
+        w.string("urgency");
+        w.signature("y");
+        w.u8(match request.urgency {
+            Urgency::Low => 0,
+            Urgency::Normal => 1,
+            Urgency::Critical => 2,
+        });
+    });
+    body.u32(request.timeout as u32);
+    Message::method_call(NAME, PATH, NAME, "Notify").with_body("susssasa{sv}i", body)
 }
 
 fn closed_signal(bus: &mut Connection, id: u32, reason: u32) -> Result<()> {
@@ -246,4 +303,24 @@ fn handle_call(bus: &mut Connection, store: &mut Store, call: &Message) -> Resul
         bus.send(&Message::reply_to(call).with_body(signature, body))?;
     }
     Ok(changed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_forwarded_event_reads_back_as_it_was_sent() {
+        let request = Request {
+            app_name: "rwm".into(),
+            replaces_id: 5,
+            summary: "Charger connected".into(),
+            body: "Battery 40%".into(),
+            urgency: Urgency::Critical,
+            timeout: -1,
+            ..Request::default()
+        };
+        let call = notify_call(&request);
+        assert_eq!(parse_notify(&mut call.reader()).unwrap(), request);
+    }
 }

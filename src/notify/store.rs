@@ -35,6 +35,8 @@ pub struct Request {
     pub replaces_id: u32,
     pub summary: String,
     pub body: String,
+    /// Icon for rwm's own events; other senders get the bell.
+    pub glyph: Option<char>,
     /// `(key, label)` pairs.
     pub actions: Vec<(String, String)>,
     pub urgency: Urgency,
@@ -158,6 +160,18 @@ impl Store {
         Some(self.notes.remove(at))
     }
 
+    /// Stop the countdown while the pointer is on a card, and restart it in
+    /// full when it leaves.
+    pub fn hold(&mut self, id: u32, held: bool, now: Instant) {
+        if let Some(note) = self.notes.iter_mut().find(|n| n.id == id && n.shown) {
+            note.deadline = if held {
+                None
+            } else {
+                timeout_of(&note.request).map(|t| now + t)
+            };
+        }
+    }
+
     pub fn get(&self, id: u32) -> Option<&Note> {
         self.notes.iter().find(|n| n.id == id)
     }
@@ -261,6 +275,19 @@ mod tests {
         let now = Instant::now();
         assert!(store.visible(now).iter().any(|n| n.id == id));
         assert_eq!(store.get(id).unwrap().deadline, None);
+    }
+
+    #[test]
+    fn a_hovered_card_waits() {
+        let mut store = Store::default();
+        let now = Instant::now();
+        let (id, _) = store.notify(request("a", 1000));
+        store.visible(now);
+        store.hold(id, true, now);
+        let later = now + Duration::from_secs(5);
+        assert!(store.expire(later).is_empty());
+        store.hold(id, false, later);
+        assert_eq!(store.expire(later + Duration::from_secs(2)), [id]);
     }
 
     #[test]

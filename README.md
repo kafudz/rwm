@@ -132,7 +132,20 @@ notify-send -u critical "Battery low" "5% remaining"
 Cards stack in the top-right corner. Left-click runs the default action (or a
 button) and closes the card; right-click dismisses it. Low urgency stays for
 4 s, normal for 6 s, and critical until dismissed, unless the sender sets its
-own time. Application icons, images, sounds and history are not shown.
+own time; a card under the pointer waits. Application icons, images, sounds
+and history are not shown.
+
+rwm also raises its own notifications:
+
+- Wi-Fi and Ethernet connected or disconnected, with the network name from
+  `nmcli` when NetworkManager is present.
+- Charger connected or disconnected, battery full, and low battery at 20 %
+  and 10 %.
+- File copy finished, or stopped before the whole file arrived. rwm watches
+  `cp`, `mv`, `rsync`, `dd`, `scp`, PCManFM, Thunar, Nautilus, Nemo, Dolphin,
+  RustFM, Folnix and Vexfm; add others with
+  `RWM_COPY_PROGRAMS=name,name`. Files under 1 MiB, copies that take less than
+  about a second, and moves within one disk (a rename) are not reported.
 
 It needs a D-Bus session bus. If another daemon (dunst, mako, ...) already owns
 the name, rwm leaves it in charge; remove it from `~/.xinitrc` to use the

@@ -10,7 +10,7 @@ use x11rb::connection::Connection;
 use x11rb::image::Image;
 use x11rb::protocol::xproto::{
     AtomEnum, ConfigureWindowAux, ConnectionExt, CreateGCAux, CreateWindowAux, EventMask, Gcontext,
-    PropMode, Screen, Window, WindowClass,
+    NotifyMode, PropMode, Screen, Window, WindowClass, ENTER_NOTIFY_EVENT,
 };
 use x11rb::protocol::Event;
 use x11rb::rust_connection::RustConnection;
@@ -44,6 +44,8 @@ fn px(base: u32) -> u32 {
 pub enum Click {
     Dismiss(u32),
     Action(u32, String),
+    /// The pointer entered (`true`) or left a card.
+    Hover(u32, bool),
 }
 
 struct Card {
@@ -195,6 +197,12 @@ impl Cards {
                         self.present(card)?;
                     }
                 }
+                Event::EnterNotify(e) | Event::LeaveNotify(e) if e.mode == NotifyMode::NORMAL => {
+                    let entered = e.response_type & 0x7f == ENTER_NOTIFY_EVENT;
+                    if let Some(card) = self.cards.iter().find(|c| c.window == e.event) {
+                        clicks.push(Click::Hover(card.id, entered));
+                    }
+                }
                 Event::ButtonRelease(e) if matches!(e.detail, 1 | 3) => {
                     let Some(card) = self.cards.iter().find(|c| c.window == e.event) else {
                         continue;
@@ -323,7 +331,11 @@ impl Cards {
                 .background_pixel(DEFAULT_CONFIG.colors.norm_bg)
                 .override_redirect(1)
                 .event_mask(
-                    EventMask::EXPOSURE | EventMask::BUTTON_PRESS | EventMask::BUTTON_RELEASE,
+                    EventMask::EXPOSURE
+                        | EventMask::BUTTON_PRESS
+                        | EventMask::BUTTON_RELEASE
+                        | EventMask::ENTER_WINDOW
+                        | EventMask::LEAVE_WINDOW,
                 ),
         )?;
         self.conn.change_property8(
@@ -420,7 +432,7 @@ impl Cards {
         font.draw_icon_fitted(
             Canvas::new(&mut pixels, width, height),
             Rect::new(pad as i32, pad as i32, icon, icon),
-            BELL,
+            request.glyph.unwrap_or(BELL),
             accent,
         );
 
