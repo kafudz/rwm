@@ -89,16 +89,23 @@ impl Wm {
         self.grab_buttons(key, true).ok();
         self.focused = Some(key);
 
-        // The `setfocus()` always sends WM_TAKE_FOCUS, even to clients
-        // that declined keyboard input.
-        let event = crate::systray::client_message_bytes(
-            window,
-            self.atoms.wm_protocols,
-            [self.atoms.wm_take_focus, x11rb::CURRENT_TIME, 0, 0, 0],
-        );
-        self.conn
-            .send_event(false, window, EventMask::NO_EVENT, event)
-            .ok();
+        // Only clients that list WM_TAKE_FOCUS may be sent it (ICCCM, and
+        // dwm's `sendevent`). xterm treats any other WM_PROTOCOLS message as a
+        // close request and exits as soon as it is focused.
+        if self
+            .atoms
+            .get_u32(&self.conn, window, self.atoms.wm_protocols)
+            .contains(&self.atoms.wm_take_focus)
+        {
+            let event = crate::systray::client_message_bytes(
+                window,
+                self.atoms.wm_protocols,
+                [self.atoms.wm_take_focus, x11rb::CURRENT_TIME, 0, 0, 0],
+            );
+            self.conn
+                .send_event(false, window, EventMask::NO_EVENT, event)
+                .ok();
+        }
 
         if was_urgent {
             self.set_urgent(key, false);

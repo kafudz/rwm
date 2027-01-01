@@ -521,29 +521,27 @@ fn handle_button(
             // Hidden status/modules reserve no width, and native modules are
             // matched by `module_click_action` above, so a click on an absent
             // module must not fall through to the external-status binding.
-            let status_left = (barw - statusw - gap).max(left_end);
-            let external_width = if wm.config.theme.show_status {
-                let text = &wm.monitors[idx].status_text;
-                if text.trim().is_empty() {
-                    0
-                } else {
-                    crate::util::effective_status_width(wm.bar.text_width(text), wm.bar.lrpad())
-                        as i32
-                }
+            // With the clock at the far right the slot starts left of it.
+            let status_left = if wm.config.clock_right {
+                wm.status_x(idx).unwrap_or(0).max(left_end)
             } else {
-                0
+                (barw - statusw - gap).max(left_end)
             };
+            let external_width = wm.external_status_width(idx) as i32;
             if external_width > 0
                 && x >= status_left
                 && x < status_left.saturating_add(external_width)
             {
                 region = Some(Click::StatusText);
-            } else if network.is_some_and(|(nx, nw)| x >= nx && x < nx + nw as i32) {
+            } else if network.is_some_and(|(nx, nw)| x >= nx && x < nx + nw as i32)
+                || wm.power_span(idx).is_some_and(|(px, _)| x >= px)
+            {
                 // Every textual status control keeps its existing popup;
                 // a click in the gap goes to the nearest label.
                 region = Some(match wm.status_label_at(idx, x) {
                     Some(StatusIcon::Volume) => Click::Volume,
                     Some(StatusIcon::Battery) => Click::Battery,
+                    Some(StatusIcon::Screen) => Click::Screen,
                     Some(StatusIcon::Power) => Click::Power,
                     Some(StatusIcon::Bluetooth) => Click::Bluetooth,
                     _ => Click::Network,

@@ -84,9 +84,14 @@ impl Wm {
         self.spawn_status_popup(PopupKind::Volume, "--volume", StatusIcon::Volume);
     }
 
-    /// Brightness and battery level, below the battery icon.
+    /// Battery level, below the battery icon.
     pub fn spawn_battery(&mut self) {
         self.spawn_status_popup(PopupKind::System, "--system", StatusIcon::Battery);
+    }
+
+    /// Brightness and screen-on time, below the screen icon.
+    pub fn spawn_screen(&mut self) {
+        self.spawn_status_popup(PopupKind::Screen, "--screen", StatusIcon::Screen);
     }
 
     /// The power/session popup, below the right-edge power button.

@@ -3,6 +3,11 @@
 #![allow(clippy::cast_possible_truncation)]
 use super::*;
 
+/// Narrowest useful slot for truncated status text, at 96 DPI.
+const MIN_STATUS_SLOT: u32 = 60;
+/// Room kept for the window title before long status text takes the rest.
+const MIN_TITLE_SLOT: u32 = 120;
+
 impl Wm {
     /// Tag masks holding at least one client / an urgent client on a monitor.
     pub(crate) fn occupied_and_urgent_tags(&self, mon_idx: usize) -> (u32, u32) {
@@ -140,10 +145,12 @@ impl Wm {
             is_selected,
             clock_text: &self.clock_text,
             status_x,
+            status_slot: self.status_width(mon_idx),
             title_right,
             clock_layout,
-            network_text: &self.network_text,
+            network_text: self.cluster_text(),
             network_span,
+            power_span: self.power_span(mon_idx),
             active_popup,
             hover,
         });
@@ -202,11 +209,15 @@ impl Wm {
                 return Some((cursor, w));
             }
         }
-        if let Some(span) = self.network_span(mon_idx).filter(|&s| inside(s)) {
-            let index = self
+        if let Some(span) = self.power_span(mon_idx).filter(|&s| inside(s)) {
+            return self
                 .bar
-                .status_label_index_at(span, &self.network_text, x)?;
-            return self.bar.status_label_span(span, &self.network_text, index);
+                .status_label_span(span, crate::network::ICON_POWER, 0);
+        }
+        if let Some(span) = self.network_span(mon_idx).filter(|&s| inside(s)) {
+            let text = self.cluster_text();
+            let index = self.bar.status_label_index_at(span, text, x)?;
+            return self.bar.status_label_span(span, text, index);
         }
         self.center_module_layout_for_monitor(mon_idx)
             .map(|layout| layout.clock_span)
@@ -293,9 +304,81 @@ impl Wm {
         }
     }
 
-    /// Space reserved for the root-window status text and native modules.
-    /// Hidden `show_status`/`show_modules` components reserve no width.
+    /// Width of the slot for the root-window status text and native modules:
+    /// what they need, cut down to what the fixed controls leave free. The
+    /// clock, status icons, power button, tray and Caps Lock are never covered.
     pub fn status_width(&self, mon_idx: usize) -> u32 {
+        let wanted = self.wanted_status_width(mon_idx);
+        if wanted == 0 {
+            return 0;
+        }
+        let free = self.free_status_width(mon_idx);
+        // A sliver holding only an ellipsis tells the user nothing.
+        if free < wanted && free < self.bar.scaled_px(MIN_STATUS_SLOT) {
+            return 0;
+        }
+        wanted.min(free)
+    }
+
+    /// Drawn width of the root-window status text on monitor `mon_idx`.
+    pub(crate) fn external_status_width(&self, mon_idx: usize) -> u32 {
+        let Some(monitor) = self.monitors.get(mon_idx) else {
+            return 0;
+        };
+        if !self.config.theme.show_status || monitor.status_text.trim().is_empty() {
+            return 0;
+        }
+        effective_status_width(self.bar.text_width(&monitor.status_text), self.bar.lrpad())
+            .min(self.status_width(mon_idx))
+    }
+
+    /// Room between the left-hand items and the fixed right-hand controls.
+    fn free_status_width(&self, mon_idx: usize) -> u32 {
+        let Some(monitor) = self.monitors.get(mon_idx) else {
+            return 0;
+        };
+        let full = monitor.bar_width;
+        let gap = self.bar.scaled_px(self.config.status_gap);
+        let clock = if self.config.clock_right && self.config.theme.show_clock {
+            self.bar
+                .right_clock_span(full.saturating_sub(self.power_width()), &self.clock_text)
+                .map_or(0, |(x, _)| full.saturating_sub(x.max(0) as u32))
+        } else {
+            self.power_width()
+        };
+        let icons = if self.config.theme.show_network && !self.cluster_text().is_empty() {
+            self.bar.status_labels_width(self.cluster_text())
+        } else {
+            0
+        };
+        let caps = if self.caps_lock {
+            self.bar.caps_icon_size()
+        } else {
+            0
+        };
+        let mut controls = self.systray_width_for(mon_idx).saturating_add(caps);
+        if controls > 1 {
+            controls =
+                controls.saturating_add(self.bar.scaled_px(self.config.systray_network_gap) * 3);
+        }
+        let title = if self.config.show_window_title && self.config.theme.show_title {
+            self.bar.scaled_px(MIN_TITLE_SLOT)
+        } else {
+            0
+        };
+        [
+            self.prefix_width(mon_idx).max(0) as u32,
+            clock,
+            icons,
+            controls,
+            title,
+            gap,
+        ]
+        .iter()
+        .fold(full, |free, &used| free.saturating_sub(used))
+    }
+
+    fn wanted_status_width(&self, mon_idx: usize) -> u32 {
         let text = self
             .monitors
             .get(mon_idx)
@@ -360,14 +443,12 @@ impl Wm {
         // slot is wider than the remaining free area. This keeps hitboxes
         // pixel-exact even on narrow monitors.
         let content_left = self.prefix_width(mon_idx);
-        let status_left = (bar_width - status_width - gap).max(content_left);
-        let external_width =
-            if !self.config.theme.show_status || monitor.status_text.trim().is_empty() {
-                0
-            } else {
-                effective_status_width(self.bar.text_width(&monitor.status_text), self.bar.lrpad())
-                    as i32
-            };
+        let status_left = if self.config.clock_right {
+            self.status_x(mon_idx)?.max(content_left)
+        } else {
+            (bar_width - status_width - gap).max(content_left)
+        };
+        let external_width = self.external_status_width(mon_idx) as i32;
         let module_left = status_left
             + external_width
             + if external_width > 0 {
@@ -375,7 +456,9 @@ impl Wm {
             } else {
                 0
             };
-        let module_right = (bar_width - gap).max(module_left);
+        let module_right = (bar_width - gap)
+            .min(status_left.saturating_add(status_width))
+            .max(module_left);
         let placements = self.bar.status_module_placements_with_centering(
             &self.system_modules,
             module_left,
@@ -386,14 +469,52 @@ impl Wm {
             .map(|click| click.action)
     }
 
+    /// Whether the power button is drawn on its own, right of the clock.
+    fn power_follows_clock(&self) -> bool {
+        self.config.clock_right
+            && self.config.theme.show_clock
+            && self.config.theme.show_network
+            && crate::network::status_labels(&self.network_text).last()
+                == Some(crate::network::ICON_POWER)
+    }
+
+    /// Status labels left of the clock.
+    pub(crate) fn cluster_text(&self) -> &str {
+        if !self.power_follows_clock() {
+            return &self.network_text;
+        }
+        self.network_text
+            .strip_suffix(crate::network::ICON_POWER)
+            .map_or("", |rest| {
+                rest.trim_end_matches(crate::network::STATUS_LABEL_SEP)
+            })
+    }
+
+    /// Room taken right of the clock by the power button.
+    fn power_width(&self) -> u32 {
+        if self.power_follows_clock() {
+            self.bar.status_labels_width(crate::network::ICON_POWER)
+        } else {
+            0
+        }
+    }
+
+    /// Box `(x, width)` of the power button at the far right of the bar.
+    pub(crate) fn power_span(&self, mon_idx: usize) -> Option<(i32, u32)> {
+        let full = self.monitors.get(mon_idx)?.bar_width;
+        let width = self.power_width().min(full);
+        (width > 0).then_some(((full - width) as i32, width))
+    }
+
     /// Box `(x, width)` of the right-aligned status-label cluster on monitor
     /// `mon_idx`, immediately left of the external status area.
     pub fn network_span(&self, mon_idx: usize) -> Option<(i32, u32)> {
-        if !self.config.theme.show_network || self.network_text.trim().is_empty() {
+        let text = self.cluster_text();
+        if !self.config.theme.show_network || text.trim().is_empty() {
             return None;
         }
         let status_x = self.status_x(mon_idx)?;
-        self.bar.network_span(status_x, &self.network_text)
+        self.bar.network_span(status_x, text)
     }
 
     /// Shared Caps Lock anchor used by the renderer, hit-testing and the
@@ -447,7 +568,10 @@ impl Wm {
         if self.config.clock_right {
             let span = self
                 .bar
-                .right_clock_span(monitor.bar_width, &self.clock_text)
+                .right_clock_span(
+                    monitor.bar_width.saturating_sub(self.power_width()),
+                    &self.clock_text,
+                )
                 .filter(|&(x, _)| x >= left)?;
             return Some(CenterModuleLayout {
                 caps_span: None,
@@ -583,7 +707,7 @@ impl Wm {
         };
         let clock = if self.config.clock_right && self.config.theme.show_clock {
             self.bar
-                .right_clock_span(width, &self.clock_text)
+                .right_clock_span(width.saturating_sub(self.power_width()), &self.clock_text)
                 .map_or(0, |(x, _)| width as i32 - x)
         } else {
             0
@@ -595,19 +719,29 @@ impl Wm {
     /// `mon_idx`. `None` when the cluster has no such label (for example no
     /// battery on a desktop).
     pub fn status_label_span(&self, mon_idx: usize, kind: StatusIcon) -> Option<(i32, u32)> {
+        if kind == StatusIcon::Power {
+            if let Some(span) = self.power_span(mon_idx) {
+                return self
+                    .bar
+                    .status_label_span(span, crate::network::ICON_POWER, 0);
+            }
+        }
         let span = self.network_span(mon_idx)?;
-        let index = crate::network::status_labels(&self.network_text)
+        let text = self.cluster_text();
+        let index = crate::network::status_labels(text)
             .position(|label| status_label_kind(label) == Some(kind))?;
-        self.bar.status_label_span(span, &self.network_text, index)
+        self.bar.status_label_span(span, text, index)
     }
 
     /// The status label under bar x coordinate `x` on monitor `mon_idx`.
     pub fn status_label_at(&self, mon_idx: usize, x: i32) -> Option<StatusIcon> {
+        if self.power_span(mon_idx).is_some_and(|(px, _)| x >= px) {
+            return Some(StatusIcon::Power);
+        }
         let span = self.network_span(mon_idx)?;
-        let index = self
-            .bar
-            .status_label_index_at(span, &self.network_text, x)?;
-        crate::network::status_labels(&self.network_text)
+        let text = self.cluster_text();
+        let index = self.bar.status_label_index_at(span, text, x)?;
+        crate::network::status_labels(text)
             .nth(index)
             .and_then(status_label_kind)
     }

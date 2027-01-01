@@ -66,8 +66,9 @@ fn main() -> Result<()> {
     children::adopt_inherited_children()?;
 
     // Before anything is spawned, so that children see the DPI resource.
+    rwm::dpi::init();
     let config = Config {
-        dpi: rwm::dpi::init(),
+        dpi: rwm::dpi::ui(),
         ..DEFAULT_CONFIG
     };
     let mut wm = Wm::new(Box::leak(Box::new(config)))?;

@@ -5,7 +5,7 @@
 # packaging/git remains the moving-branch VCS package for local builds.
 _pkgname=rwm
 pkgname=$_pkgname
-pkgver=0.2.42
+pkgver=0.2.41
 pkgrel=1
 pkgdesc="Dynamic window manager for X11 with a built-in status bar and screen locker"
 arch=('x86_64' 'aarch64')
@@ -13,7 +13,7 @@ url="https://github.com/kafudz/rwm"
 license=('MIT')
 
 # Pure Rust X11 protocol implementation (x11rb) means no libX11 runtime dependency.
-depends=('glibc' 'gcc-libs' 'pam')
+depends=('glibc' 'gcc-libs' 'pam' 'xterm' 'ttf-roboto-mono-nerd')
 makedepends=('cargo' 'git' 'rust' 'clang')
 
 # CRITICAL: Arch clean chroots have no fonts. fontdb will panic in tests without this.
@@ -24,8 +24,7 @@ optdepends=(
   'xdg-utils: open folders and links from applications'
   'xdg-desktop-portal-gtk: file dialogs for browsers and sandboxed apps'
   'xorg-xrdb: rwm-session loads ~/.Xresources'
-  'xterm: default terminal bound to Mod+Return and Terminal=true applications'
-  'vexterm: optional fallback terminal used automatically when xterm is not installed'
+  'vexterm: preferred terminal, used instead of xterm when installed'
   'xorg-xinit: for starting the X server and WM via startx'
   'networkmanager: Wi-Fi/ethernet status and network popup (nmcli)'
   'libpulse: volume status and controls (pactl)'

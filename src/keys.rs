@@ -137,10 +137,12 @@ pub enum Action {
     Volume,
     /// Scroll wheel over the volume icon: one step up (1) or down (-1).
     VolumeStep(i8),
-    /// Scroll wheel over the battery icon: brightness up (1) or down (-1).
+    /// Scroll wheel over the screen icon: brightness up (1) or down (-1).
     BrightnessStep(i8),
     /// Open the battery popup.
     Battery,
+    /// Open the brightness and screen-on time popup.
+    Screen,
     /// Open the power popup from the power button.
     Power,
     /// Open the Bluetooth section of the network popup.
@@ -205,6 +207,8 @@ pub enum Click {
     Volume,
     /// The battery icon in the status cluster.
     Battery,
+    /// The screen icon: brightness and screen-on time.
+    Screen,
     /// The power button at the right edge of the status cluster.
     Power,
     /// The Bluetooth icon in the status cluster.

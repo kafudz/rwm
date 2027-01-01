@@ -198,6 +198,7 @@ pub(crate) enum PopupKind {
     Volume,
     /// Brightness, battery and the power/session buttons.
     System,
+    Screen,
     /// Power/session buttons only.
     Power,
 }
@@ -763,6 +764,7 @@ impl Wm {
                 crate::config::DIMMER
             }),
             Action::Battery => self.spawn_battery(),
+            Action::Screen => self.spawn_screen(),
             Action::Power => self.spawn_power(),
             Action::Bluetooth => self.spawn_bluetooth(),
             Action::ToggleBar => self.toggle_bar(),

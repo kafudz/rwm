@@ -11,6 +11,7 @@ pub fn parse_cli(args: &[String]) -> Option<Result<(PopupMode, CalendarInvocatio
         "--network" => PopupMode::Network,
         "--volume" => PopupMode::Volume,
         "--system" => PopupMode::System,
+        "--screen" => PopupMode::Screen,
         "--power" => PopupMode::Power,
         _ => return None,
     };
@@ -31,7 +32,7 @@ pub fn run(mode: PopupMode, invocation: CalendarInvocation) -> Result<()> {
     let read_data: Arc<dyn Fn() -> PopupData + Send + Sync> = Arc::new(move || {
         let want_network = mode == PopupMode::Network;
         let want_volume = mode == PopupMode::Volume;
-        let want_brightness = mode == PopupMode::System;
+        let want_brightness = mode == PopupMode::Screen;
         let want_battery = mode == PopupMode::System;
         let (devices, wifi_enabled, mut aps, vol, mic, bright, battery, outputs, bt) =
             thread::scope(|scope| {

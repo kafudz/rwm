@@ -482,6 +482,24 @@ fn pixel(conn: &RustConnection, root: Window, x: i16, y: i16) -> u32 {
     u32::from_le_bytes([image.data[0], image.data[1], image.data[2], 0])
 }
 
+/// Drive the compositor until the screen shows `want`, and return what it shows.
+/// A fixed sleep here fails whenever the machine is busy.
+fn wait_for_pixel(
+    conn: &RustConnection,
+    comp: &mut Compositor,
+    (x, y): (i16, i16),
+    want: u32,
+) -> u32 {
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        spin(conn, comp, Duration::from_millis(5));
+        let shown = pixel(conn, comp.root, x, y);
+        if shown == want || Instant::now() >= deadline {
+            return shown;
+        }
+    }
+}
+
 fn draw(client: &RustConnection, window: Window, gc: u32, w: u16, h: u16) {
     let area = x11rb::protocol::xproto::Rectangle {
         x: 0,
@@ -557,8 +575,8 @@ fn resize_keeps_old_contents_until_the_client_redraws() {
             "blank window shown before the client redrew"
         );
         draw(&client, window, gc, 300, 300);
-        spin(&conn, &mut comp, Duration::from_millis(40));
-        assert_eq!(pixel(&conn, root, 250, 250), CONTENT, "new size not shown");
+        let shown = wait_for_pixel(&conn, &mut comp, (250, 250), CONTENT);
+        assert_eq!(shown, CONTENT, "new size not shown");
         comp.shutdown(&conn);
         client.destroy_window(window).unwrap();
     }
@@ -849,15 +867,31 @@ fn effects_change_the_pixels_they_should() {
     // Shadow: the wallpaper is black here, so compare against a white window.
     let white = make(300, 0xff_ff_ff);
     let above = make(402, 0x00_00_ff);
-    spin(&conn, &mut comp, Duration::from_millis(30));
-    let fading = pixel(&conn, root, 450, 150);
-    assert!(fading > 0 && fading < 0xff, "not fading in: {fading:#x}");
-    spin(&conn, &mut comp, Duration::from_millis(300));
-    assert_eq!(
-        pixel(&conn, root, 450, 150),
-        0x00_00_ff,
-        "fade never finished"
-    );
+    // Sample every few milliseconds for a partly faded frame. A stalled machine
+    // can sleep through the whole fade, so map the window again and retry.
+    let mut seen_fading = false;
+    for _ in 0..5 {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            spin(&conn, &mut comp, Duration::from_millis(2));
+            let shown = pixel(&conn, root, 450, 150);
+            seen_fading |= shown > 0 && shown < 0xff;
+            if shown == 0xff || Instant::now() >= deadline {
+                break;
+            }
+        }
+        if seen_fading {
+            break;
+        }
+        client.unmap_window(above).unwrap();
+        client.get_input_focus().unwrap().reply().unwrap();
+        pump(&conn, &mut comp);
+        client.map_window(above).unwrap();
+        client.get_input_focus().unwrap().reply().unwrap();
+    }
+    assert!(seen_fading, "never faded in");
+    let shown = wait_for_pixel(&conn, &mut comp, (450, 150), 0x00_00_ff);
+    assert_eq!(shown, 0x00_00_ff, "fade never finished");
     let shaded = pixel(&conn, root, 398, 150) & 0xff;
     assert!(shaded < 0xff, "no shadow cast on the neighbour");
     assert_eq!(pixel(&conn, root, 320, 150), 0xff_ff_ff);
@@ -962,24 +996,29 @@ fn resizing_window_does_not_blink() {
         .width(300)
         .height(300);
     conn.configure_window(window, &aux).unwrap();
+    let resized = Instant::now();
     comp.resize_window(&conn, window, 300, 300, 4);
 
     // A slow client: the old image stays whole, border included.
     spin(&conn, &mut comp, RESIZE_HOLD / 2);
-    assert_eq!(pixel(&conn, root, 206, 50), BORDER, "border vanished");
-    assert_eq!(pixel(&conn, root, 50, 50), CONTENT);
+    let border = pixel(&conn, root, 206, 50);
+    let content = pixel(&conn, root, 50, 50);
+    if resized.elapsed() < RESIZE_HOLD {
+        assert_eq!(border, BORDER, "border vanished");
+        assert_eq!(content, CONTENT);
+    }
 
     // It clears first and draws the content a moment later.
+    let cleared = Instant::now();
     paint(BACKGROUND, 300);
     spin(&conn, &mut comp, REDRAW_QUIET / 4);
-    assert_eq!(
-        pixel(&conn, root, 50, 50),
-        CONTENT,
-        "half-drawn frame shown"
-    );
+    let shown = pixel(&conn, root, 50, 50);
+    if cleared.elapsed() < REDRAW_QUIET {
+        assert_eq!(shown, CONTENT, "half-drawn frame shown");
+    }
     paint(CONTENT, 300);
-    spin(&conn, &mut comp, REDRAW_LIMIT * 2);
-    assert_eq!(pixel(&conn, root, 250, 250), CONTENT, "new size not shown");
+    let shown = wait_for_pixel(&conn, &mut comp, (250, 250), CONTENT);
+    assert_eq!(shown, CONTENT, "new size not shown");
     assert_eq!(pixel(&conn, root, 306, 50), BORDER, "new border missing");
     comp.shutdown(&conn);
     client.destroy_window(window).unwrap();

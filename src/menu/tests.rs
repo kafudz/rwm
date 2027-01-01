@@ -2,7 +2,7 @@ use super::*;
 use crate::config::{DEFAULT_TERMINAL, OPTIONAL_TERMINAL};
 
 #[test]
-fn terminal_desktop_entries_use_xterm_or_optional_vexterm() {
+fn terminal_desktop_entries_use_vexterm_or_xterm() {
     let command = vec!["top".to_owned(), "-b".to_owned()];
     for terminal in [DEFAULT_TERMINAL, OPTIONAL_TERMINAL] {
         assert_eq!(

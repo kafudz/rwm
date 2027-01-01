@@ -16,9 +16,15 @@ use crate::config::DEFAULT_DPI;
 
 static DETECTED: OnceLock<f32> = OnceLock::new();
 
-/// The DPI found by [`init`], or 96 before it has run.
-pub fn current() -> f32 {
-    DETECTED.get().copied().unwrap_or(DEFAULT_DPI)
+/// The DPI rwm draws its own bar, popups and notifications at: 96, so the bar
+/// is 32 px high with the same text size on every screen. `RWM_DPI` overrides
+/// it. The detected value below is only published for applications.
+pub fn ui() -> f32 {
+    ui_dpi(std::env::var("RWM_DPI").ok().as_deref())
+}
+
+fn ui_dpi(requested: Option<&str>) -> f32 {
+    requested.and_then(parse_dpi).unwrap_or(DEFAULT_DPI)
 }
 
 /// Detect the DPI, publish it in the X resources and remember it. Any X error
@@ -178,6 +184,13 @@ fn output_dpi(conn: &RustConnection, output: randr::Output) -> Option<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn own_interface_stays_at_96_dpi_unless_asked() {
+        assert_eq!(ui_dpi(None), 96.0);
+        assert_eq!(ui_dpi(Some("not a number")), 96.0);
+        assert_eq!(ui_dpi(Some("144")), 144.0);
+    }
 
     #[test]
     fn common_monitors_get_common_scales() {

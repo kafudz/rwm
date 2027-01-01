@@ -35,12 +35,16 @@ pub struct BarDraw<'a> {
     pub clock_text: &'a str,
     /// Where right-aligned content ends.
     pub status_x: i32,
+    /// Width the status text and modules may use, starting at `status_x`.
+    pub status_slot: u32,
     /// Where the window title must stop.
     pub title_right: i32,
     /// Clock (and centred Caps Lock) boxes, the same ones clicks are tested against.
     pub clock_layout: Option<CenterModuleLayout>,
     pub network_text: &'a str,
     pub network_span: Option<(i32, u32)>,
+    /// The power button, when it sits right of the clock.
+    pub power_span: Option<(i32, u32)>,
     pub active_popup: Option<PopupAnchor>,
     /// Box `(x, width)` of the item under the pointer, drawn lit.
     pub hover: Option<(i32, u32)>,
@@ -79,7 +83,9 @@ struct DrawState<'a> {
     clock_text: &'a str,
     network_text: &'a str,
     network_span: Option<(i32, u32)>,
+    power_span: Option<(i32, u32)>,
     active_popup: Option<PopupAnchor>,
+    status_slot: u32,
     title_right: i32,
 }
 
@@ -102,10 +108,12 @@ impl Bar {
             is_selected,
             clock_text,
             status_x,
+            status_slot,
             title_right,
             clock_layout,
             network_text,
             network_span,
+            power_span,
             active_popup,
             hover,
         } = ctx;
@@ -179,7 +187,9 @@ impl Bar {
             clock_text,
             network_text,
             network_span,
+            power_span,
             active_popup,
+            status_slot,
             title_right,
         };
 
@@ -440,6 +450,7 @@ impl DrawState<'_> {
             self.draw_window_title(x, self.title_right.min(status_x));
         }
         if is_selected {
+            let slot = self.status_slot;
             let external_width =
                 if !config.theme.show_status || monitor.status_text.trim().is_empty() {
                     0
@@ -448,6 +459,7 @@ impl DrawState<'_> {
                         self.bar.text_width(&monitor.status_text),
                         lrpad,
                     )
+                    .min(slot)
                 };
             if external_width > 0 {
                 if let Some(bg) = config.theme.status_bg {
@@ -469,7 +481,11 @@ impl DrawState<'_> {
                         width: external_width,
                         lpad,
                     },
-                    &monitor.status_text,
+                    &truncate_to_width(
+                        &self.bar.font,
+                        &monitor.status_text,
+                        external_width.saturating_sub(lpad),
+                    ),
                     self.config.theme.status_fg.unwrap_or(c.norm_fg),
                 );
             }
@@ -480,7 +496,9 @@ impl DrawState<'_> {
                 } else {
                     0
                 });
-            let module_right = (width as i32 - gap).max(module_left);
+            let module_right = (width as i32 - gap)
+                .min(status_x.saturating_add(slot as i32))
+                .max(module_left);
             if config.theme.show_modules {
                 if let Some(placements) = self.bar.status_module_placements_with_centering(
                     modules,
@@ -565,23 +583,35 @@ impl DrawState<'_> {
     }
 
     /// Draw the status icons; returns the box of the one whose popup is open.
+    /// Draw the status icons and the power button; returns the box of the
+    /// icon whose popup is open.
     fn draw_network_labels(&mut self, x: i32) -> Option<(i32, u32)> {
         if !self.config.theme.show_network {
             return None;
         }
-        let span = self.network_span.filter(|&(nx, _)| nx >= x)?;
-        self.bar.draw_status_labels(
-            Canvas::new(&mut *self.pixels, self.width, self.height),
-            span.0,
-            self.network_text,
-            self.c.norm_fg,
-            self.c.sel_fg,
-        );
-        let Some(PopupAnchor::Status(icon)) = self.active_popup else {
-            return None;
-        };
-        status_label_index_for(self.network_text, icon)
-            .and_then(|index| self.bar.status_label_span(span, self.network_text, index))
+        let cluster = self.network_span.filter(|&(nx, _)| nx >= x);
+        let power = self.power_span.filter(|&(px, _)| px >= x);
+        let items = [
+            cluster.map(|span| (span, self.network_text)),
+            power.map(|span| (span, crate::network::ICON_POWER)),
+        ];
+        let mut open = None;
+        for (span, text) in items.into_iter().flatten() {
+            self.bar.draw_status_labels(
+                Canvas::new(&mut *self.pixels, self.width, self.height),
+                span.0,
+                text,
+                self.c.norm_fg,
+                self.c.sel_fg,
+            );
+            if let Some(PopupAnchor::Status(icon)) = self.active_popup {
+                open = open.or_else(|| {
+                    status_label_index_for(text, icon)
+                        .and_then(|index| self.bar.status_label_span(span, text, index))
+                });
+            }
+        }
+        open
     }
 
     /// Caps Lock in the right-hand control cluster.

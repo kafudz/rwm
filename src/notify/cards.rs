@@ -37,7 +37,7 @@ const BELL: char = '\u{f009a}';
 const ALERT: u32 = 0x00ff_5f5f;
 
 fn px(base: u32) -> u32 {
-    scale_px(base, crate::dpi::current())
+    scale_px(base, crate::dpi::ui())
 }
 
 /// What the user did to the cards.
@@ -153,7 +153,7 @@ impl Cards {
         conn.create_gc(gc, screen.root, &CreateGCAux::new())?;
         let font = FontSet::load_sized(
             DEFAULT_CONFIG.font,
-            Some(scale_font_px(FONT_PX, crate::dpi::current())),
+            Some(scale_font_px(FONT_PX, crate::dpi::ui())),
         )?;
         Ok(Self {
             area: Rect::new(

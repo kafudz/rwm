@@ -128,3 +128,87 @@ fn resume_rebuilds_and_retries_when_the_rebuild_fails() {
     assert!(wm.compositor.is_some(), "did not recover after resume");
     wm.stop_compositor();
 }
+
+/// xterm closes on any `WM_PROTOCOLS` message it did not ask for, so focusing
+/// must send `WM_TAKE_FOCUS` only to clients that list it.
+#[test]
+#[ignore = "needs an X server"]
+fn take_focus_is_sent_only_to_clients_that_ask_for_it() {
+    use x11rb::protocol::xproto::{AtomEnum, PropMode};
+    use x11rb::protocol::Event;
+
+    let mut wm = wm();
+    // Kept open, so the second client cannot reuse the first one's window id.
+    let mut clients = Vec::new();
+    for asks in [false, true] {
+        let (conn, screen) = x11rb::connect(None).unwrap();
+        let root = conn.setup().roots[screen].root;
+        let window = conn.generate_id().unwrap();
+        conn.create_window(
+            x11rb::COPY_DEPTH_FROM_PARENT,
+            window,
+            root,
+            0,
+            0,
+            100,
+            100,
+            0,
+            WindowClass::INPUT_OUTPUT,
+            x11rb::COPY_FROM_PARENT,
+            &CreateWindowAux::new(),
+        )
+        .unwrap();
+        let mut protocols = wm.atoms.wm_delete_window.to_ne_bytes().to_vec();
+        if asks {
+            protocols.extend(wm.atoms.wm_take_focus.to_ne_bytes());
+        }
+        conn.change_property(
+            PropMode::REPLACE,
+            window,
+            wm.atoms.wm_protocols,
+            AtomEnum::ATOM,
+            32,
+            protocols.len() as u32 / 4,
+            &protocols,
+        )
+        .unwrap();
+        conn.get_input_focus().unwrap().reply().unwrap();
+
+        wm.manage(window).expect("manage");
+        sync(&wm);
+        conn.get_input_focus().unwrap().reply().unwrap();
+
+        let mut messages = 0;
+        while let Some(event) = conn.poll_for_event().unwrap() {
+            if let Event::ClientMessage(message) = event {
+                if message.type_ == wm.atoms.wm_protocols {
+                    assert_eq!(message.data.as_data32()[0], wm.atoms.wm_take_focus);
+                    messages += 1;
+                }
+            }
+        }
+        assert_eq!(messages > 0, asks, "WM_TAKE_FOCUS, client asks: {asks}");
+        clients.push(conn);
+    }
+}
+
+#[test]
+#[ignore = "needs an X server"]
+fn long_status_text_never_covers_the_fixed_controls() {
+    let mut wm = wm();
+    let mon = wm.focused_monitor;
+    wm.clock_text = "Fri 01 Jan 10:00".into();
+    wm.network_text = crate::network::ICON_POWER.into();
+    for (bar_width, text) in [(1920, 40), (1024, 40), (800, 400), (640, 400)] {
+        wm.monitors[mon].bar_width = bar_width;
+        wm.monitors[mon].status_text = "load 12.33 ".repeat(text / 10);
+        let clock = wm.center_module_layout_for_monitor(mon).expect("clock");
+        let status_x = wm.status_x(mon).expect("status");
+        let end = status_x + wm.external_status_width(mon) as i32;
+        assert!(end <= clock.clock_span.0, "{bar_width}: text covers clock");
+        assert!(
+            status_x >= wm.prefix_width(mon),
+            "{bar_width}: text covers tags"
+        );
+    }
+}

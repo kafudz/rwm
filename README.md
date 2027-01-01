@@ -46,6 +46,10 @@ rwm picks the DPI (96, 120, 144 or 192) from the primary monitor's resolution an
 physical size when it starts, and publishes it as `Xft.dpi` for applications. To
 choose it yourself, set `Xft.dpi` in `~/.Xresources` or set `RWM_DPI`.
 
+rwm's own bar, popups and notifications do not follow that value: they stay at 96
+DPI (a 32 px bar) on every screen. Set `RWM_DPI` (for example `120`) to enlarge
+them too.
+
 ### Opening folders from a browser
 
 rwm names itself `rwm` in `XDG_CURRENT_DESKTOP` and passes the display to D-Bus
@@ -73,8 +77,8 @@ makepkg's work directory there would be `src/`, the Rust sources.
 ## Runtime dependencies
 
 Required: an X11 server (Xorg or compatible) and system fonts (`fontdb`
-scans them; a Nerd Font such as RobotoMono Nerd Font is recommended for
-the bar icons). There is no Xlib/libX11 dependency — the X protocol is
+scans them; the bar uses RobotoMono Nerd Font, which the packages install, for
+its text and icons). There is no Xlib/libX11 dependency — the X protocol is
 pure Rust via `x11rb`. Building needs `cargo`/`rustc` plus `clang` and
 the libpam headers for the locker's PAM bindings (see Build below).
 
@@ -83,12 +87,12 @@ feature (a popup section or status icon); the window manager keeps
 running. Program names are `Config` fields in `src/config.rs` (`nmcli_cmd`,
 `pactl_cmd`, …), so wrappers or alternatives can be substituted there:
 
-- `xterm` — default terminal (`Mod+Return`, scratchpad, `Terminal=true` apps; install `xterm` from Arch extra)
-- `vexterm` — optional fallback terminal used automatically when `xterm` is not installed (same `-T`/`-e` interface)
+- `vexterm` — preferred terminal when installed (`Mod+Return`, scratchpad, `Terminal=true` apps)
+- `xterm` — used when `vexterm` is not installed; the packages depend on it, so a new install always has a terminal
 - `nmcli` (NetworkManager) — Wi-Fi/ethernet status and network popup;
   `nm-connection-editor` for the connection editor button
 - `pactl` (PipeWire/PulseAudio) — volume display and keys
-- `brightnessctl` — brightness keys and the system popup
+- `brightnessctl` — brightness keys and the screen popup
 - `bluetoothctl` + `rfkill` (BlueZ) — Bluetooth status and controls
 - screen lock is built in (`rwm --lock`, PAM-verified; set `lock_cmd`
   in `src/config.rs` to use an external locker such as `i3lock` instead);
@@ -113,16 +117,16 @@ short-lived child, so no external menu/dmenu binary is required:
   status shows the active Wi-Fi/ethernet connection name next to its icon.
 - **Volume** (click the volume icon or its percentage): output device and
   volume controls.
-- **System** (click the battery icon or its percentage): brightness and
-  battery state.
-- **Power** (click the right-edge power button): lock, log out, reboot, and
+- **Screen** (click the screen icon): brightness and screen-on time.
+- **Battery** (click the battery icon or its percentage): battery state.
+- **Power** (click the power button, right of the clock): lock, log out, reboot, and
   shut down.
 
 ## Menu bar
 
 The bar is laid out like the macOS menu bar: menu button, workspaces, layout
 icon and the focused app's name on the left; tray, status icons and the clock
-on the right. The current workspace and the open or hovered item sit on a
+on the right, with the power button after the clock. The current workspace and the open or hovered item sit on a
 rounded highlight; empty workspaces are dimmed. Text is centred on the height
 of the capital letters. Set `clock_right: false` in `src/config.rs` to centre
 the clock instead, or `show_window_title: false` to hide the app name.
@@ -167,10 +171,10 @@ built-in one.
   new windows in tiles; `Mod+Shift+space` toggles floating for the focused
   window. Dialogs open over their parent window.
 - Bar items light up under the pointer. The scroll wheel changes the volume on
-  the volume icon and the brightness on the battery icon.
-- Caps Lock sits left of the network icon (`caps_before_network`).
-- The system popup shows screen-on time for this X session. It is sampled once
-  a minute and counts neither suspend nor DPMS-off time.
+  the volume icon and the brightness on the screen icon.
+- Caps Lock sits at the left of the system tray (`systray_after_caps_lock`).
+- The screen popup shows brightness and screen-on time for this X session. The
+  time is sampled once a minute and counts neither suspend nor DPMS-off time.
 
 ## Configure
 
@@ -178,7 +182,7 @@ There is deliberately no runtime configuration file (no `config.toml`):
 configuration is compile-time only. Edit `src/config.rs`, rebuild with
 `cargo build --release`, reinstall, and restart (`Mod+Shift+r` restarts
 in place). Keybindings, colours, fonts, rules and layouts all live there,
-as do the external tool program names listed above. `Mod` is `Alt`; `Mod+Return` opens `xterm` when installed, or the optional `vexterm` fallback when only that is available (both are also used for `.desktop` entries with `Terminal=true`), `Mod+p` opens the menu, and
+as do the external tool program names listed above. `Mod` is `Alt`; `Mod+Return` opens `vexterm` when installed, otherwise `xterm` (the same choice serves `.desktop` entries with `Terminal=true`), `Mod+p` opens the menu, and
 `Mod+Shift+q` quits.
 `Mod+q` asks the focused window to close; `Mod+Ctrl+q` disconnects one that
 does not respond (unsaved work is lost).

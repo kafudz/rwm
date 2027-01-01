@@ -137,12 +137,12 @@ const SLIDER_HANDLE_HEIGHT: u32 = 11;
 
 #[inline]
 fn ui_px(base: u32) -> u32 {
-    scale_px(base, crate::dpi::current())
+    scale_px(base, crate::dpi::ui())
 }
 
 #[inline]
 fn ui_font_px(base: f32) -> f32 {
-    scale_font_px(base, crate::dpi::current())
+    scale_font_px(base, crate::dpi::ui())
 }
 
 pub const ICON_WIFI: &str = "\u{f05a9}";
@@ -563,6 +563,8 @@ fn status_icon_kind(label: &str) -> Option<StatusIcon> {
         || BATTERY_CHARGING.iter().any(|icon| label.starts_with(icon))
     {
         Some(StatusIcon::Battery)
+    } else if label.starts_with(ICON_SCREEN) {
+        Some(StatusIcon::Screen)
     } else if label.starts_with(ICON_POWER) {
         Some(StatusIcon::Power)
     } else {
@@ -609,11 +611,14 @@ pub fn status_text() -> String {
         text.push(STATUS_LABEL_SEP);
         text.push_str(&volume_status_label(volume));
     }
+    // Brightness and screen-on time; present with or without a battery.
+    text.push(STATUS_LABEL_SEP);
+    text.push_str(ICON_SCREEN);
     if let Some(battery) = read_battery() {
         text.push(STATUS_LABEL_SEP);
         text.push_str(&battery_status_label(battery));
     }
-    // The power button stays at the right edge and opens the power popup
+    // The power button is last (the bar draws it right of the clock) and opens
     // (lock/reboot/shutdown) even without a battery.
     text.push(STATUS_LABEL_SEP);
     text.push_str(ICON_POWER);
@@ -1079,6 +1084,8 @@ pub enum PopupMode {
     Volume,
     /// Brightness, battery and the power/session buttons.
     System,
+    /// Brightness and screen-on time.
+    Screen,
     /// Power and session buttons only (opened by the power button).
     Power,
 }

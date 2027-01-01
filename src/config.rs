@@ -33,18 +33,17 @@ const VOL_MUTE: &[&str] = &["pactl", "set-sink-mute", "@DEFAULT_SINK@", "toggle"
 pub const BRIGHTER: &[&str] = &["brightnessctl", "set", "10%+"];
 pub const DIMMER: &[&str] = &["brightnessctl", "set", "10%-"];
 pub const DEFAULT_TERMINAL: &str = "xterm";
-/// Optional second terminal used automatically when `DEFAULT_TERMINAL` is not
-/// installed. Both xterm and vexterm accept the `-T` and `-e` flags used by
+/// Preferred terminal when installed; `DEFAULT_TERMINAL` is the guaranteed
+/// fallback. Both xterm and vexterm accept the `-T` and `-e` flags used by
 /// the terminal bindings, scratchpad and `Terminal=true` menu entries.
 pub const OPTIONAL_TERMINAL: &str = "vexterm";
 /// Terminals tried in preference order when launching a terminal window.
-pub const TERMINALS: &[&str] = &[DEFAULT_TERMINAL, OPTIONAL_TERMINAL];
+pub const TERMINALS: &[&str] = &[OPTIONAL_TERMINAL, DEFAULT_TERMINAL];
 /// Window title identifying the scratchpad terminal (see `Action::ToggleScratchpad`).
 pub const SCRATCHPAD_TITLE: &str = "scratchpad";
 const TERM: &[&str] = &[DEFAULT_TERMINAL];
 
-/// Pick the preferred terminal that is actually installed, falling back to
-/// [`OPTIONAL_TERMINAL`] when the default is missing. If neither is installed,
+/// Pick the first installed terminal in [`TERMINALS`]. If neither is installed,
 /// return the preferred name so the spawn error reports it.
 pub fn terminal_program() -> &'static str {
     select_terminal(crate::util::executable_exists)
@@ -599,24 +598,14 @@ pub const DEFAULT_CONFIG: Config = Config {
         sel_border: CYAN,
     },
     tags: ["1", "2", "3", "4", "5", "6", "7", "8", "9"],
-    rules: &[
-        Rule {
-            class: Some("mpv"),
-            instance: None,
-            title: None,
-            tags: 0,
-            floating: true,
-            monitor: None,
-        },
-        Rule {
-            class: Some("Firefox"),
-            instance: None,
-            title: Some("Firefox Preferences"),
-            tags: 0,
-            floating: false,
-            monitor: None,
-        },
-    ],
+    rules: &[Rule {
+        class: Some("Firefox"),
+        instance: None,
+        title: Some("Firefox Preferences"),
+        tags: 0,
+        floating: false,
+        monitor: None,
+    }],
     dismiss_classes: &[],
     scratchpad_cmd: &[DEFAULT_TERMINAL, "-T", SCRATCHPAD_TITLE],
     nmcli_cmd: "nmcli",
@@ -645,7 +634,7 @@ pub const DEFAULT_CONFIG: Config = Config {
     refresh_rate: 60,
     show_systray: true,
     systray_pinning: None,
-    systray_after_caps_lock: false,
+    systray_after_caps_lock: true,
     systray_centered: false,
     dynamic_center_module: true,
     clock_right: true,
@@ -697,6 +686,12 @@ pub const DEFAULT_CONFIG: Config = Config {
             mods: 0,
             button: 1,
             action: Action::Battery,
+        },
+        ButtonBinding {
+            click: Click::Screen,
+            mods: 0,
+            button: 1,
+            action: Action::Screen,
         },
         ButtonBinding {
             click: Click::Power,
@@ -790,7 +785,7 @@ pub const DEFAULT_CONFIG: Config = Config {
             action: Action::VolumeStep(1),
         },
         ButtonBinding {
-            click: Click::Battery,
+            click: Click::Screen,
             mods: 0,
             button: 4,
             action: Action::BrightnessStep(1),
@@ -802,7 +797,7 @@ pub const DEFAULT_CONFIG: Config = Config {
             action: Action::VolumeStep(-1),
         },
         ButtonBinding {
-            click: Click::Battery,
+            click: Click::Screen,
             mods: 0,
             button: 5,
             action: Action::BrightnessStep(-1),
@@ -832,7 +827,7 @@ mod tests {
         assert_eq!(DEFAULT_CONFIG.layout_font, "RobotoMono Nerd Font:size=14");
         assert_eq!(DEFAULT_CONFIG.systray_icon_size, 16);
         const {
-            assert!(!DEFAULT_CONFIG.systray_after_caps_lock);
+            assert!(DEFAULT_CONFIG.systray_after_caps_lock);
             assert!(!DEFAULT_CONFIG.systray_centered);
             assert!(DEFAULT_CONFIG.dynamic_center_module);
             assert!(DEFAULT_CONFIG.systray_before_network);
@@ -840,7 +835,7 @@ mod tests {
         assert!(!DEFAULT_CONFIG.caps_lock_centered_with_clock());
         assert_eq!(DEFAULT_CONFIG.systray_spacing, 12);
         assert_eq!(DEFAULT_CONFIG.systray_network_gap, 10);
-        assert_eq!(DEFAULT_CONFIG.rules.len(), 2);
+        assert_eq!(DEFAULT_CONFIG.rules.len(), 1);
         assert!(!DEFAULT_CONFIG.keys.is_empty());
         assert!(!DEFAULT_CONFIG.buttons.is_empty());
     }
@@ -851,6 +846,7 @@ mod tests {
         config.clock_right = false;
         assert!(!config.caps_lock_centered_with_clock());
         config.caps_before_network = false;
+        config.systray_after_caps_lock = false;
         assert!(config.caps_lock_centered_with_clock());
 
         config.dynamic_center_module = false;
@@ -874,21 +870,13 @@ mod tests {
     }
 
     #[test]
-    fn default_terminal_is_installable_xterm() {
+    fn terminal_choice_prefers_vexterm_and_falls_back_to_xterm() {
         assert_eq!(DEFAULT_TERMINAL, "xterm");
-        assert_eq!(OPTIONAL_TERMINAL, "vexterm");
-        assert_eq!(TERMINALS, &[DEFAULT_TERMINAL, OPTIONAL_TERMINAL][..]);
+        assert_eq!(TERMINALS, &[OPTIONAL_TERMINAL, DEFAULT_TERMINAL][..]);
         assert_eq!(TERM, &[DEFAULT_TERMINAL][..]);
-    }
-
-    #[test]
-    fn optional_vexterm_works_beside_xterm() {
         assert_eq!(select_terminal(|name| name == "xterm"), "xterm");
         assert_eq!(select_terminal(|name| name == "vexterm"), "vexterm");
-        assert_eq!(
-            select_terminal(|name| name == "xterm" || name == "vexterm"),
-            "xterm"
-        );
+        assert_eq!(select_terminal(|_| true), "vexterm");
         assert_eq!(select_terminal(|_| false), DEFAULT_TERMINAL);
     }
 
@@ -920,6 +908,7 @@ mod tests {
         for (click, action) in [
             (Click::Volume, Action::Volume),
             (Click::Battery, Action::Battery),
+            (Click::Screen, Action::Screen),
             (Click::Power, Action::Power),
             (Click::Bluetooth, Action::Bluetooth),
         ] {

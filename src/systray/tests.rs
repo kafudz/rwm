@@ -169,8 +169,10 @@ fn tray_is_placed_immediately_after_caps_lock_anchor() {
 }
 
 #[test]
-fn default_tray_sits_immediately_left_of_the_status_cluster() {
-    let config = &crate::config::DEFAULT_CONFIG;
+fn before_status_tray_sits_immediately_left_of_the_status_cluster() {
+    let mut config = crate::config::DEFAULT_CONFIG;
+    config.systray_after_caps_lock = false;
+    let config = &config;
     assert!(!config.systray_centered);
     assert!(config.systray_before_network);
     let mon = Rect::new(0, 0, 1920, 32);

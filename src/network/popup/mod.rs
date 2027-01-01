@@ -406,14 +406,16 @@ fn build_popup(
             }
         }
         PopupMode::System => {
-            push_brightness(&mut lines, panel);
-            let before_battery = lines.len();
             push_battery(&mut lines, panel);
-            if lines.len() == before_battery {
+            if lines.is_empty() {
                 lines.push(line(Kind::Dim, "", "No battery found"));
             }
-            // The system popup shows brightness and battery state only; the
-            // power actions live in the dedicated power popup.
+        }
+        PopupMode::Screen => {
+            push_brightness(&mut lines, panel);
+            if lines.is_empty() {
+                lines.push(line(Kind::Dim, "", "Brightness control unavailable"));
+            }
         }
         PopupMode::Power => {
             push_power(&mut lines);
@@ -427,6 +429,7 @@ pub enum StatusIcon {
     Network,
     Volume,
     Battery,
+    Screen,
     Bluetooth,
     Power,
 }
@@ -508,9 +511,19 @@ mod tests {
         assert!(power.iter().any(|line| line.kind == Kind::PowerButtons));
 
         let system = build_popup(PopupMode::System, None, &[], panel, &[], None, None);
-        assert!(system
-            .iter()
-            .any(|line| line.kind == Kind::BrightnessHeader));
+        assert!(system.iter().all(|line| !matches!(
+            line.kind,
+            Kind::BrightnessHeader | Kind::BrightnessSlider | Kind::ScreenTime
+        )));
+        let screen = build_popup(PopupMode::Screen, None, &[], panel, &[], None, None);
+        for kind in [
+            Kind::BrightnessHeader,
+            Kind::BrightnessSlider,
+            Kind::ScreenTime,
+        ] {
+            assert!(screen.iter().any(|line| line.kind == kind));
+        }
+        assert!(screen.iter().all(|line| line.kind != Kind::BatteryHeader));
         assert!(system.iter().any(|line| line.kind == Kind::BatteryHeader));
         assert!(system
             .iter()
