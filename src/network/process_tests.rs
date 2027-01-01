@@ -35,20 +35,27 @@ fn textual_status_labels_keep_their_popup_actions_and_state_colors() {
 }
 
 #[test]
-fn bar_status_items_include_volume_battery_percentages_and_power() {
+fn bar_status_items_are_icons_only() {
     use super::*;
+    // One glyph per item: no network name and no percentages.
+    for label in status_labels(&status_text()) {
+        assert_eq!(label.chars().count(), 1, "not icon only: {label:?}");
+        assert!(status_label_kind(label).is_some());
+    }
+
     let volume = Volume {
         percent: 42,
         muted: false,
     };
-    let label = volume_status_label(volume);
-    assert_eq!(label, format!("{} 42%", volume_icon(volume)));
-    assert_eq!(status_label_kind(&label), Some(StatusIcon::Volume));
-
+    assert_eq!(
+        status_label_kind(volume_icon(volume)),
+        Some(StatusIcon::Volume)
+    );
     let battery = parse_battery("73", "Charging").expect("battery");
-    let label = battery_status_label(battery);
-    assert_eq!(label, format!("{} 73%", battery_icon(battery)));
-    assert_eq!(status_label_kind(&label), Some(StatusIcon::Battery));
+    assert_eq!(
+        status_label_kind(battery_icon(battery)),
+        Some(StatusIcon::Battery)
+    );
 
     // Every battery icon variant and the muted volume icon keep their popup.
     for icon in BATTERY_LEVELS

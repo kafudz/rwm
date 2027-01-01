@@ -572,51 +572,37 @@ fn status_icon_kind(label: &str) -> Option<StatusIcon> {
     }
 }
 
-/// Volume status item: state icon followed by a space and the current volume
-/// percentage. The item remains one click target.
-fn volume_status_label(volume: Volume) -> String {
-    format!("{} {}%", volume_icon(volume), volume.percent)
-}
-
-/// Battery status item: charge icon, a space, then the battery percentage.
-fn battery_status_label(battery: Battery) -> String {
-    format!("{} {}%", battery_icon(battery), battery.percent)
-}
-
-fn network_status_label() -> String {
-    let (network_icon, network_name) = match nmcli(&[
+/// The bar's network item: an icon only. The connection name is in the popup.
+fn network_status_label() -> &'static str {
+    let icon = match nmcli(&[
         "-t",
         "-f",
         "DEVICE,TYPE,STATE,CONNECTION",
         "device",
         "status",
     ]) {
-        Some(text) => summarize_connection(&parse_devices(&text)),
-        None => (sysfs_summary(), None),
+        Some(text) => summarize_connection(&parse_devices(&text)).0,
+        None => sysfs_summary(),
     };
-    let network_icon = if network_icon == ICON_WIFI {
+    if icon == ICON_WIFI {
         active_wifi_signal().map_or(ICON_WIFI, wifi_strength_icon)
     } else {
-        network_icon
-    };
-    match network_name {
-        Some(name) => format!("{network_icon} {name}"),
-        None => network_icon.to_owned(),
+        icon
     }
 }
 
 pub fn status_text() -> String {
-    let mut text = network_status_label();
+    let mut text = network_status_label().to_owned();
     if let Some(volume) = read_volume() {
         text.push(STATUS_LABEL_SEP);
-        text.push_str(&volume_status_label(volume));
+        text.push_str(volume_icon(volume));
     }
     // Brightness and screen-on time; present with or without a battery.
     text.push(STATUS_LABEL_SEP);
     text.push_str(ICON_SCREEN);
     if let Some(battery) = read_battery() {
         text.push(STATUS_LABEL_SEP);
-        text.push_str(&battery_status_label(battery));
+        text.push_str(battery_icon(battery));
     }
     // The power button is last (the bar draws it right of the clock) and opens
     // (lock/reboot/shutdown) even without a battery.

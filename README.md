@@ -115,10 +115,10 @@ short-lived child, so no external menu/dmenu binary is required:
 - **Network** (click the network icon or connection name): connections and
   Wi-Fi, plus a Bluetooth section and a connection-editor button. The bar
   status shows the active Wi-Fi/ethernet connection name next to its icon.
-- **Volume** (click the volume icon or its percentage): output device and
+- **Volume** (click the volume icon): output device and
   volume controls.
 - **Screen** (click the screen icon): brightness and screen-on time.
-- **Battery** (click the battery icon or its percentage): battery state.
+- **Battery** (click the battery icon): battery state.
 - **Power** (click the power button, right of the clock): lock, log out, reboot, and
   shut down.
 
