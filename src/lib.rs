@@ -26,6 +26,7 @@ pub mod client;
 pub mod clock;
 pub mod compositor;
 pub mod config;
+pub mod display;
 pub mod dpi;
 pub mod event;
 pub mod font;

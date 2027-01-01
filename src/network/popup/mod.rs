@@ -268,6 +268,44 @@ fn push_brightness(lines: &mut Vec<Line>, panel: Panel) {
     }
 }
 
+fn push_scale(lines: &mut Vec<Line>, panel: Panel) {
+    if let Some(percent) = panel.scale {
+        lines.push(line_detail(
+            Kind::ScaleHeader,
+            ICON_SCREEN,
+            "UI scale",
+            format!("{percent}%"),
+        ));
+        lines.push(line(Kind::ScaleSlider, "", ""));
+    }
+}
+
+/// The resolution list for `output`. Each row's id is `output\tmode`.
+fn mode_lines(output: &crate::display::Output) -> Vec<Line> {
+    let mut lines = vec![line_detail(
+        Kind::OutputHeader,
+        ICON_SCREEN,
+        "Resolution",
+        output.name.clone(),
+    )];
+    for mode in output.offered_modes() {
+        let kind = if output.current.as_deref() == Some(mode) {
+            Kind::ModeActive
+        } else {
+            Kind::Mode
+        };
+        let icon = if kind == Kind::ModeActive {
+            ICON_CHECK
+        } else {
+            " " // keeps the text aligned with the ticked row
+        };
+        let mut row = line(kind, icon, mode);
+        row.id = format!("{}\t{mode}", output.name);
+        lines.push(row);
+    }
+    lines
+}
+
 fn push_battery(lines: &mut Vec<Line>, panel: Panel) {
     if let Some(b) = panel.battery {
         lines.push(line_detail(
@@ -413,6 +451,7 @@ fn build_popup(
         }
         PopupMode::Screen => {
             push_brightness(&mut lines, panel);
+            push_scale(&mut lines, panel);
             if lines.is_empty() {
                 lines.push(line(Kind::Dim, "", "Brightness control unavailable"));
             }
@@ -496,6 +535,7 @@ mod tests {
             battery: parse_battery("73", "Discharging"),
             wifi_enabled: None,
             screen_on: Some(3600),
+            scale: Some(125),
         };
         let power = build_popup(PopupMode::Power, None, &[], panel, &[], None, None);
         assert!(power.iter().all(|line| !matches!(
@@ -520,6 +560,7 @@ mod tests {
             Kind::BrightnessHeader,
             Kind::BrightnessSlider,
             Kind::ScreenTime,
+            Kind::ScaleSlider,
         ] {
             assert!(screen.iter().any(|line| line.kind == kind));
         }

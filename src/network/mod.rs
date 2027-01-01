@@ -623,6 +623,13 @@ enum Kind {
     BrightnessHeader,
     /// Read-only screen-on time under the brightness slider.
     ScreenTime,
+    ScaleHeader,
+    ScaleSlider,
+    /// A resolution in the screen popup; the current one is `ModeActive`.
+    Mode,
+    ModeActive,
+    KeepMode,
+    RevertMode,
     Normal,
     Active,
     WifiAccessPoint,
@@ -761,6 +768,10 @@ enum PopupAction {
     },
     Power(Power),
     SetOutput(String),
+    SetScale(u32),
+    /// `(output, mode, mode to go back to)`.
+    SetMode(String, String, String),
+    KeepMode,
     BluetoothToggle(bool),
     BluetoothScan,
     BluetoothDevice(String),
@@ -926,6 +937,8 @@ struct Panel {
     battery: Option<Battery>,
     wifi_enabled: Option<bool>,
     screen_on: Option<u64>,
+    /// UI scale in percent; `None` when `RWM_DPI` fixes it.
+    scale: Option<u32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -933,6 +946,7 @@ enum Target {
     Volume,
     Microphone,
     Brightness,
+    Scale,
 }
 
 fn slider_target(kind: Kind) -> Option<Target> {
@@ -940,6 +954,7 @@ fn slider_target(kind: Kind) -> Option<Target> {
         Kind::VolumeHeader | Kind::VolumeSlider => Some(Target::Volume),
         Kind::MicrophoneHeader | Kind::MicrophoneSlider => Some(Target::Microphone),
         Kind::BrightnessHeader | Kind::BrightnessSlider => Some(Target::Brightness),
+        Kind::ScaleHeader | Kind::ScaleSlider => Some(Target::Scale),
         _ => None,
     }
 }

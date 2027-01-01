@@ -20,11 +20,20 @@ static DETECTED: OnceLock<f32> = OnceLock::new();
 /// is 32 px high with the same text size on every screen. `RWM_DPI` overrides
 /// it. The detected value below is only published for applications.
 pub fn ui() -> f32 {
-    ui_dpi(std::env::var("RWM_DPI").ok().as_deref())
+    requested().unwrap_or(DEFAULT_DPI)
 }
 
-fn ui_dpi(requested: Option<&str>) -> f32 {
-    requested.and_then(parse_dpi).unwrap_or(DEFAULT_DPI)
+/// `RWM_DPI`, else the scale picked in the screen popup.
+fn requested() -> Option<f32> {
+    choose_dpi(
+        std::env::var("RWM_DPI").ok().as_deref(),
+        crate::display::saved_scale(),
+    )
+}
+
+fn choose_dpi(env: Option<&str>, scale: Option<u32>) -> Option<f32> {
+    env.and_then(parse_dpi)
+        .or_else(|| scale.map(|percent| DEFAULT_DPI * percent as f32 / 100.0))
 }
 
 /// Detect the DPI, publish it in the X resources and remember it. Any X error
@@ -38,7 +47,7 @@ fn detect_and_publish() -> Option<f32> {
     let root = conn.setup().roots.get(screen)?.root;
     // Only a successful read may be rewritten, or other resources would be lost.
     let resources = read_resources(&conn, root)?;
-    let requested = std::env::var("RWM_DPI").ok().and_then(|v| parse_dpi(&v));
+    let requested = requested();
     let dpi = requested
         .or_else(|| xft_dpi(&resources))
         .or_else(|| monitor_dpi(&conn, root))
@@ -187,9 +196,9 @@ mod tests {
 
     #[test]
     fn own_interface_stays_at_96_dpi_unless_asked() {
-        assert_eq!(ui_dpi(None), 96.0);
-        assert_eq!(ui_dpi(Some("not a number")), 96.0);
-        assert_eq!(ui_dpi(Some("144")), 144.0);
+        assert_eq!(choose_dpi(None, None), None);
+        assert_eq!(choose_dpi(Some("not a number"), Some(150)), Some(144.0));
+        assert_eq!(choose_dpi(Some("120"), Some(200)), Some(120.0));
     }
 
     #[test]

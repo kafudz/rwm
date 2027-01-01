@@ -26,6 +26,7 @@ pub(super) fn is_section_start(kind: Kind) -> bool {
             | Kind::BatteryHeader
             | Kind::BrightnessHeader
             | Kind::ScreenTime
+            | Kind::ScaleHeader
             | Kind::OutputHeader
             | Kind::BluetoothHeader
             | Kind::PowerHeader
@@ -35,14 +36,18 @@ pub(super) fn is_section_start(kind: Kind) -> bool {
 pub(super) fn is_track(kind: Kind) -> bool {
     matches!(
         kind,
-        Kind::VolumeSlider | Kind::MicrophoneSlider | Kind::BrightnessSlider | Kind::BatteryBar
+        Kind::VolumeSlider
+            | Kind::MicrophoneSlider
+            | Kind::BrightnessSlider
+            | Kind::ScaleSlider
+            | Kind::BatteryBar
     )
 }
 
 pub(super) fn track_center(kind: Kind, row_mid: i32) -> i32 {
     if matches!(
         kind,
-        Kind::VolumeSlider | Kind::MicrophoneSlider | Kind::BrightnessSlider
+        Kind::VolumeSlider | Kind::MicrophoneSlider | Kind::BrightnessSlider | Kind::ScaleSlider
     ) {
         row_mid.saturating_sub(SLIDER_VERTICAL_OFFSET)
     } else {
@@ -177,6 +182,7 @@ pub(super) fn current_percent(panel: &Panel, target: Target) -> Option<u32> {
         Target::Volume => panel.vol.map(|v| v.percent),
         Target::Microphone => panel.mic.map(|v| v.percent),
         Target::Brightness => panel.bright,
+        Target::Scale => panel.scale.map(|s| s - crate::display::SCALE_MIN),
     }
 }
 
@@ -204,6 +210,12 @@ pub(super) fn apply_target(panel: &mut Panel, target: Target, percent: u32) {
                         *v = actual;
                     }
                 }
+            }
+        }
+        // Applied when the slider is let go: it restarts the window manager.
+        Target::Scale => {
+            if let Some(scale) = panel.scale.as_mut() {
+                *scale = crate::display::snap_scale(crate::display::SCALE_MIN + percent.min(100));
             }
         }
         Target::Brightness => {
@@ -432,8 +444,11 @@ pub(super) fn draw(
             | Kind::BatteryHeader
             | Kind::BrightnessHeader
             | Kind::ScreenTime
+            | Kind::ScaleHeader
             | Kind::OutputHeader
             | Kind::OutputActive
+            | Kind::ModeActive
+            | Kind::KeepMode
             | Kind::BluetoothHeader
             | Kind::BtDeviceActive
             | Kind::Active => colors.sel_fg,
@@ -472,6 +487,9 @@ pub(super) fn draw(
                 Some((v.percent, fill, true))
             }
             Kind::BrightnessSlider => Some((panel.bright.unwrap_or(0), bright_fill, true)),
+            Kind::ScaleSlider => {
+                current_percent(&panel, Target::Scale).map(|percent| (percent, bright_fill, true))
+            }
             Kind::BatteryBar => {
                 let b = panel.battery.unwrap_or(Battery {
                     percent: 0,

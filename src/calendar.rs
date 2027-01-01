@@ -699,7 +699,10 @@ pub fn run(invocation: CalendarInvocation) -> Result<()> {
         .geometry
         .unwrap_or_else(|| Rect::new(0, 0, screen_w, screen_h));
 
-    let font = FontSet::load_sized(DEFAULT_CONFIG.font, Some(FONT_PX))?;
+    let font = FontSet::load_sized(
+        DEFAULT_CONFIG.font,
+        Some(crate::clock::scale_font_px(FONT_PX, crate::dpi::ui())),
+    )?;
     let m = Metrics::new(&font);
     let (x, y) = popup_origin(
         area,

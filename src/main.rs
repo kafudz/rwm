@@ -66,6 +66,7 @@ fn main() -> Result<()> {
     children::adopt_inherited_children()?;
 
     // Before anything is spawned, so that children see the DPI resource.
+    rwm::display::apply_saved_modes();
     rwm::dpi::init();
     let config = Config {
         dpi: rwm::dpi::ui(),

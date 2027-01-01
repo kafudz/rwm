@@ -900,7 +900,10 @@ pub fn run(invocation: MenuInvocation) -> Result<()> {
     );
     let width = u32::from(width_u16);
     let max_height = u32::from(height_u16);
-    let font = FontSet::load_sized(DEFAULT_CONFIG.font, Some(15.0))?;
+    let font = FontSet::load_sized(
+        DEFAULT_CONFIG.font,
+        Some(crate::clock::scale_font_px(15.0, crate::dpi::ui())),
+    )?;
     let row_h = font.height + ROW_PADDING * 2 + ROW_GAP;
     let input_h = OUTER_PAD * 2 + field_height(&font);
     let initial_height = desired_height(apps.len(), input_h, row_h, max_height);

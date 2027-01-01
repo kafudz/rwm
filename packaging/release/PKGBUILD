@@ -13,7 +13,7 @@ url="https://github.com/kafudz/rwm"
 license=('MIT')
 
 # Pure Rust X11 protocol implementation (x11rb) means no libX11 runtime dependency.
-depends=('glibc' 'gcc-libs' 'pam' 'xterm' 'ttf-roboto-mono-nerd')
+depends=('glibc' 'gcc-libs' 'pam' 'xterm' 'ttf-roboto-mono-nerd' 'xorg-xrandr')
 makedepends=('cargo' 'git' 'rust' 'clang')
 
 # CRITICAL: Arch clean chroots have no fonts. fontdb will panic in tests without this.

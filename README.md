@@ -117,7 +117,11 @@ short-lived child, so no external menu/dmenu binary is required:
   status shows the active Wi-Fi/ethernet connection name next to its icon.
 - **Volume** (click the volume icon): output device and
   volume controls.
-- **Screen** (click the screen icon): brightness and screen-on time.
+- **Screen** (click the screen icon): brightness, screen-on time, a UI scale
+  slider (100–200%, applied when released; rwm restarts in place and apps pick
+  it up when next started) and the monitor's resolutions. A new resolution is
+  undone after 15 s unless you keep it; kept ones are restored at startup. Both
+  choices are stored in `~/.config/rwm/`. `RWM_DPI` overrides the slider.
 - **Battery** (click the battery icon): battery state.
 - **Power** (click the power button, right of the clock): lock, log out, reboot, and
   shut down.

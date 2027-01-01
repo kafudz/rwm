@@ -123,6 +123,8 @@ pub fn run(mode: PopupMode, invocation: CalendarInvocation) -> Result<()> {
             battery,
             wifi_enabled,
             screen_on: want_brightness.then(read_screen_on).flatten(),
+            scale: (want_brightness && std::env::var_os("RWM_DPI").is_none())
+                .then(|| crate::display::saved_scale().unwrap_or(crate::display::SCALE_MIN)),
         };
         (devices, aps, panel, outputs, bt)
     });
@@ -232,6 +234,7 @@ pub fn run(mode: PopupMode, invocation: CalendarInvocation) -> Result<()> {
             battery: None,
             wifi_enabled: None,
             screen_on: None,
+            scale: None,
         };
         draw(
             PopupSurface {
@@ -267,6 +270,12 @@ pub fn run(mode: PopupMode, invocation: CalendarInvocation) -> Result<()> {
         bt_state.as_ref(),
         None,
     );
+    if mode == PopupMode::Screen {
+        let outputs = crate::display::read_outputs();
+        if let Some(output) = crate::display::output_at(&outputs, (area.x, area.y)) {
+            lines.extend(mode_lines(output));
+        }
+    }
     m = Metrics::new(&font, &lines, available_width);
     let (x, y) = popup_origin(
         area,
@@ -514,6 +523,23 @@ pub fn run(mode: PopupMode, invocation: CalendarInvocation) -> Result<()> {
                 report_action_error(action.label(), err);
             }
         }
+        Some(PopupAction::SetScale(percent)) => match crate::display::save_scale(percent) {
+            Ok(()) => request_restart(&conn, screen.root)?,
+            Err(err) => report_action_error("UI scale", err.into()),
+        },
+        Some(PopupAction::SetMode(output, mode, previous)) => {
+            let _ = conn.destroy_window(window);
+            let _ = conn.flush();
+            if !crate::display::set_mode(&output, &mode) {
+                report_action_error("Resolution", anyhow!("xrandr could not set {mode}"));
+            } else if confirm_mode(&conn, gc, &font, &map, &mode)? {
+                if let Err(err) = crate::display::save_mode(&output, &mode) {
+                    report_action_error("Resolution", err.into());
+                }
+            } else if !crate::display::set_mode(&output, &previous) {
+                report_action_error("Resolution", anyhow!("could not go back to {previous}"));
+            }
+        }
         Some(PopupAction::SetOutput(id)) => {
             if let Err(err) = run_set_output(&id) {
                 report_action_error("Audio output", err);
@@ -525,7 +551,8 @@ pub fn run(mode: PopupMode, invocation: CalendarInvocation) -> Result<()> {
             | PopupAction::BluetoothDevice(_)
             | PopupAction::BluetoothForget(_)
             | PopupAction::Refresh
-            | PopupAction::ToggleWifi(_),
+            | PopupAction::ToggleWifi(_)
+            | PopupAction::KeepMode,
         )
         | None => {}
     }
@@ -537,4 +564,94 @@ fn read_screen_on() -> Option<u64> {
     let (conn, screen) = RustConnection::connect(None).ok()?;
     let root = conn.setup().roots.get(screen)?.root;
     crate::screen_time::read(&conn, root)
+}
+
+/// Ask the running window manager to restart in place.
+fn request_restart(conn: &RustConnection, root: Window) -> Result<()> {
+    let atom = conn
+        .intern_atom(false, crate::display::RESTART_PROPERTY)?
+        .reply()?
+        .atom;
+    conn.change_property(
+        PropMode::REPLACE,
+        root,
+        atom,
+        AtomEnum::CARDINAL,
+        32,
+        1,
+        &1u32.to_ne_bytes(),
+    )?;
+    // Wait for the server: this process exits right away.
+    conn.get_input_focus()?.reply()?;
+    Ok(())
+}
+
+/// How long an unconfirmed resolution stays before it is undone.
+const CONFIRM_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// Ask whether to keep the new resolution. Anything but "Keep" means no, so a
+/// screen that shows nothing recovers by itself.
+fn confirm_mode(
+    conn: &RustConnection,
+    gc: Gcontext,
+    font: &FontSet,
+    map: &KeyMap,
+    mode: &str,
+) -> Result<bool> {
+    // Let the window manager lay the screen out again first.
+    thread::sleep(Duration::from_millis(700));
+    let setup = conn.setup();
+    let Some(root) = setup.roots.first().map(|screen| screen.root) else {
+        return Ok(false);
+    };
+    let size = conn.get_geometry(root)?.reply()?;
+    let screen = setup.roots[0].clone();
+    let lines = vec![
+        line_detail(Kind::OutputHeader, ICON_SCREEN, "Keep resolution?", mode),
+        line(Kind::KeepMode, ICON_CHECK, "Keep it"),
+        line(Kind::RevertMode, " ", "Go back"),
+        line(Kind::Dim, " ", "Goes back by itself in 15 s"),
+    ];
+    let m = Metrics::new(font, &lines, u32::from(size.width));
+    let x = clamp_u16((i64::from(size.width) - i64::from(m.width)) / 2);
+    let window = open_popup_window(conn, &screen, x as i16, 60, m.width, m.height)?;
+    let _session = PopupSession::acquire(
+        conn,
+        window,
+        EventMask::BUTTON_PRESS | EventMask::BUTTON_RELEASE,
+    )?;
+    let asked = Instant::now();
+    let expired = || asked.elapsed() >= CONFIRM_TIMEOUT;
+    let mut panel = Panel {
+        vol: None,
+        mic: None,
+        bright: None,
+        battery: None,
+        wifi_enabled: None,
+        screen_on: None,
+        scale: None,
+    };
+    let answer = popup_loop(
+        PopupSurface {
+            conn,
+            gc,
+            font,
+            root_depth: screen.root_depth,
+        },
+        window,
+        PopupLoopArgs {
+            map,
+            m: &m,
+            mode: PopupMode::Screen,
+            lines: &lines,
+            access_points: &[],
+            devices: None,
+            panel: &mut panel,
+            watch: None,
+            refresh_check: Some(&expired),
+        },
+    );
+    conn.destroy_window(window)?;
+    conn.flush()?;
+    Ok(matches!(answer?, Some(PopupAction::KeepMode)))
 }

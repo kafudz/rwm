@@ -42,6 +42,7 @@ pub struct Atoms {
     /// like.
     pub self_placed_types: [Atom; 8],
     pub screen_on_secs: Atom,
+    pub restart: Atom,
     pub net_wm_desktop: Atom,
     pub net_close_window: Atom,
     pub net_supporting_wm_check: Atom,
@@ -105,6 +106,7 @@ impl Atoms {
             net_wm_window_type_dock: intern(conn, b"_NET_WM_WINDOW_TYPE_DOCK")?,
             net_wm_window_type_dialog: intern(conn, b"_NET_WM_WINDOW_TYPE_DIALOG")?,
             screen_on_secs: intern(conn, crate::screen_time::PROPERTY)?,
+            restart: intern(conn, crate::display::RESTART_PROPERTY)?,
             self_placed_types: [
                 intern(conn, b"_NET_WM_WINDOW_TYPE_MENU")?,
                 intern(conn, b"_NET_WM_WINDOW_TYPE_POPUP_MENU")?,

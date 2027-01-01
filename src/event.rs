@@ -636,6 +636,10 @@ fn handle_property(wm: &mut Wm, window: Window, atom: Atom, state: Property) {
             wm.update_network();
         } else if atom == wm.atoms.system_status {
             wm.update_system_status();
+        } else if atom == wm.atoms.restart && state == Property::NEW_VALUE {
+            if let Err(err) = wm.restart() {
+                tracing::error!("restart failed: {err:#}");
+            }
         }
         return;
     }

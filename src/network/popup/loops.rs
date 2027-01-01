@@ -43,6 +43,7 @@ pub(super) fn popup_loop(
     let icon_edge = (ui_px(PAD) + ui_px(ICON_COL)) as i32;
     let mut dragging: Option<Target> = None;
     let mut pending_power: Option<Power> = None;
+    let start_scale = panel.scale;
     let mut last_battery_poll = Instant::now();
     let mut last_bt_poll = Instant::now();
     loop {
@@ -112,7 +113,11 @@ pub(super) fn popup_loop(
                     );
                 }
             }
-            Event::ButtonRelease(_) => dragging = None,
+            Event::ButtonRelease(_) => {
+                if dragging.take() == Some(Target::Scale) && panel.scale != start_scale {
+                    return Ok(panel.scale.map(PopupAction::SetScale));
+                }
+            }
             Event::KeyPress(e) => {
                 if matches!(map.lookup(e.detail, 0), Some(XK_ESCAPE | ASCII_Q)) {
                     return Ok(None);
@@ -159,6 +164,16 @@ pub(super) fn popup_loop(
                                 return Ok(Some(PopupAction::SetOutput(line.id.clone())));
                             }
                         }
+                        Some(Kind::Mode) => {
+                            if let Some(action) = row_index
+                                .and_then(|row| lines.get(row))
+                                .and_then(|row| mode_action(row, lines))
+                            {
+                                return Ok(Some(action));
+                            }
+                        }
+                        Some(Kind::KeepMode) => return Ok(Some(PopupAction::KeepMode)),
+                        Some(Kind::RevertMode) => return Ok(None),
                         Some(Kind::PowerButtons) => {
                             if let Some(action) =
                                 row_index.and_then(|row| power_action_at(m, row, x, y, font.height))
@@ -194,7 +209,8 @@ pub(super) fn popup_loop(
                         Some(
                             k @ (Kind::VolumeSlider
                             | Kind::MicrophoneSlider
-                            | Kind::BrightnessSlider),
+                            | Kind::BrightnessSlider
+                            | Kind::ScaleSlider),
                         ) => {
                             pending_power = None;
                             if let Some(target) = slider_target(k) {
@@ -217,7 +233,19 @@ pub(super) fn popup_loop(
                     }
                     4 | 5 => {
                         pending_power = None;
-                        if let Some(target) = kind.and_then(slider_target) {
+                        if kind.and_then(slider_target) == Some(Target::Scale) {
+                            if let Some(scale) = panel.scale {
+                                let step = crate::display::SCALE_STEP;
+                                let next = crate::display::snap_scale(if e.detail == 4 {
+                                    scale + step
+                                } else {
+                                    scale.saturating_sub(step)
+                                });
+                                if next != scale {
+                                    return Ok(Some(PopupAction::SetScale(next)));
+                                }
+                            }
+                        } else if let Some(target) = kind.and_then(slider_target) {
                             if let Some(now) = current_percent(panel, target) {
                                 let delta = if e.detail == 4 {
                                     WHEEL_STEP
@@ -237,6 +265,18 @@ pub(super) fn popup_loop(
             _ => {}
         }
     }
+}
+
+/// Switching to the resolution in `row`, remembering the current one.
+fn mode_action(row: &Line, lines: &[Line]) -> Option<PopupAction> {
+    let (output, mode) = row.id.split_once('\t')?;
+    let current = lines.iter().find(|l| l.kind == Kind::ModeActive)?;
+    let (_, previous) = current.id.split_once('\t')?;
+    Some(PopupAction::SetMode(
+        output.to_owned(),
+        mode.to_owned(),
+        previous.to_owned(),
+    ))
 }
 
 /// Wi-Fi password entered in the prompt. Kept as bytes and wiped on drop
