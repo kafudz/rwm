@@ -4,6 +4,16 @@ use super::*;
 use crate::config::Colors;
 use crate::util::{clamp_u16, Rect};
 
+const PILL_INSET_X: u32 = 2;
+const PILL_INSET_Y: u32 = 4;
+const PILL_RADIUS: u32 = 6;
+const SELECTED_ALPHA: u8 = 52;
+const OPEN_ALPHA: u8 = 52;
+const HOVER_ALPHA: u8 = 30;
+/// Digits of workspaces without windows.
+const DIMMED: u32 = 0x007c_7f86;
+const URGENT: u32 = 0x00d9_4a46;
+
 /// Everything `Bar::draw` needs besides the bar itself. The bar issues no
 /// property requests while drawing (the old per-draw `_NET_WM_NAME` delete
 /// was a redundant round-trip), so no `Atoms` are passed.
@@ -15,9 +25,7 @@ pub struct BarDraw<'a> {
     pub urgent: u32,
     pub hide_vacant: bool,
     pub urgent_visible: bool,
-    pub focused_tags: u32,
     pub systray_width: u32,
-    pub status_width: u32,
     pub modules: &'a [ModuleValue],
     /// Focused client title for the window-title module (empty = none).
     pub title: &'a str,
@@ -25,21 +33,17 @@ pub struct BarDraw<'a> {
     pub title_class: &'a str,
     pub is_selected: bool,
     pub clock_text: &'a str,
+    /// Where right-aligned content ends.
+    pub status_x: i32,
+    /// Where the window title must stop.
+    pub title_right: i32,
+    /// Clock (and centred Caps Lock) boxes, the same ones clicks are tested against.
+    pub clock_layout: Option<CenterModuleLayout>,
     pub network_text: &'a str,
     pub network_span: Option<(i32, u32)>,
     pub active_popup: Option<PopupAnchor>,
     /// Box `(x, width)` of the item under the pointer, drawn lit.
     pub hover: Option<(i32, u32)>,
-}
-
-/// Outcome of `draw_network_labels`: the label cluster's left edge, the
-/// popup overline span for status icons, the updated right boundary for
-/// the centre group, and the network span itself.
-struct NetworkLabels {
-    network_left: Option<i32>,
-    status_overline: Option<(i32, u32)>,
-    right_limit: i32,
-    net: Option<(i32, u32)>,
 }
 
 /// Foreground/background/inversion for one `text_box` cell.
@@ -68,9 +72,6 @@ struct DrawState<'a> {
     urgent: u32,
     hide_vacant: bool,
     urgent_visible: bool,
-    focused_tags: u32,
-    tray: u32,
-    status_width: u32,
     modules: &'a [ModuleValue],
     title: &'a str,
     title_class: &'a str,
@@ -79,6 +80,7 @@ struct DrawState<'a> {
     network_text: &'a str,
     network_span: Option<(i32, u32)>,
     active_popup: Option<PopupAnchor>,
+    title_right: i32,
 }
 
 impl Bar {
@@ -93,14 +95,15 @@ impl Bar {
             urgent,
             hide_vacant,
             urgent_visible,
-            focused_tags,
             systray_width,
-            status_width,
             modules,
             title,
             title_class,
             is_selected,
             clock_text,
+            status_x,
+            title_right,
+            clock_layout,
             network_text,
             network_span,
             active_popup,
@@ -169,9 +172,6 @@ impl Bar {
             urgent,
             hide_vacant,
             urgent_visible,
-            focused_tags,
-            tray,
-            status_width,
             modules,
             title,
             title_class,
@@ -180,6 +180,7 @@ impl Bar {
             network_text,
             network_span,
             active_popup,
+            title_right,
         };
 
         let mut x = 0i32;
@@ -192,43 +193,36 @@ impl Bar {
         if config.theme.show_layout {
             state.draw_layout_symbol(&mut x);
         }
-        let status_x = state.draw_status_area(x);
-        let NetworkLabels {
-            network_left,
-            status_overline,
-            right_limit,
-            net,
-        } = state.draw_network_labels(x, status_x);
-        // Without the clock, Caps Lock cannot live in the clock group; the
-        // legacy right-side cluster keeps it visible.
+        let status_x = status_x.max(x);
+        state.draw_status_area(x, status_x);
+        let status_span = state.draw_network_labels(x);
+        // With the clock centred, Caps Lock belongs to the clock group.
         let center_caps = config.caps_lock_centered_with_clock() && config.theme.show_clock;
-        let (caps_left, mut right_limit) =
-            state.draw_caps_launcher(x, status_x, right_limit, net, center_caps);
-
-        // Legacy dynamic mode anchors the clock/tray group to the full bar
-        // midpoint. In after-Caps mode the tray is part of the right-side
-        // controls, so the clock is balanced independently.
-        // Preserve the old reserved-space behavior only for legacy modes.
-        if tray > 1
-            && !config.systray_after_caps_lock_active()
-            && !config.systray_centered
-            && config.systray_before_network
-        {
-            let gap = self
-                .scaled_px(config.systray_network_gap)
-                .min(i32::MAX as u32) as i32;
-            let anchor = caps_left.or(network_left).unwrap_or(status_x);
-            let tray_left = anchor
-                .saturating_sub(tray.min(i32::MAX as u32) as i32)
-                .saturating_sub(gap);
-            right_limit = right_limit.min(tray_left.saturating_sub(gap).max(0));
+        if !center_caps {
+            state.draw_caps_launcher(x, status_x, systray_width);
         }
-
-        let (clock_span, dynamic_layout) = state.compute_clock_span(x, right_limit, center_caps);
-        let clock_overline = state.draw_clock(x, clock_span, dynamic_layout);
-        state.draw_overlines(clock_overline, status_overline);
-        if let Some(span) = hover {
-            light_span(state.pixels.as_mut_slice(), width, span);
+        let clock_span = state.draw_clock(x, clock_layout);
+        let launcher_span = config
+            .theme
+            .show_launcher
+            .then(|| (0, self.menu_button_width(config)));
+        // Like a macOS menu: the open item and the hovered one get a rounded
+        // highlight behind them.
+        let open = popup_overline_span(active_popup, clock_span, launcher_span, status_span);
+        for (span, alpha) in [(open, OPEN_ALPHA), (hover, HOVER_ALPHA)] {
+            if let Some((hx, hw)) = span {
+                self.highlight(state.pixels.as_mut_slice(), width, height, hx, hw, alpha);
+            }
+        }
+        if let Some(color) = config.theme.overline_color {
+            FontSet::fill_rect(
+                Canvas::new(&mut *state.pixels, width, height),
+                0,
+                0,
+                width,
+                config.theme.overline_height,
+                color,
+            );
         }
 
         if self.translucent {
@@ -329,104 +323,72 @@ impl DrawState<'_> {
                 Canvas::new(&mut *self.pixels, self.width, self.height),
                 Rect::new(icon_x, 0, icon_w, icon_w),
                 glyph,
-                self.c.sel_border,
+                self.c.sel_fg,
             );
         }
         *x_out += self.bar.menu_button_width(self.config) as i32;
     }
 
     fn draw_tags(&mut self, x_out: &mut i32) {
-        let width = self.width;
-        let height = self.height;
         let c = self.c;
-        let wfont = self.wfont;
-        let wlrpad = self.wlrpad;
-        let hide_vacant = self.hide_vacant;
-        let occupied = self.occupied;
-        let urgent = self.urgent;
-        let urgent_visible = self.urgent_visible;
-        let focused_tags = self.focused_tags;
-        let is_selected = self.is_selected;
-        let monitor = self.monitor;
-        let config = self.config;
         let mut x = *x_out;
-        for (i, &label) in config.tags.iter().enumerate() {
-            let w = self.bar.workspace_text_width(label) + wlrpad;
+        for (i, &label) in self.config.tags.iter().enumerate() {
+            let w = self.bar.workspace_text_width(label) + self.wlrpad;
             let mask = 1u32 << i;
-            let selected = monitor.selected_tags & mask != 0;
-            if hide_vacant && occupied & mask == 0 && !selected {
+            let selected = self.monitor.selected_tags & mask != 0;
+            let occupied = self.occupied & mask != 0;
+            if self.hide_vacant && !occupied && !selected {
                 continue;
             }
-            let (fg, bg) = if selected {
-                (c.sel_fg, c.sel_bg)
-            } else {
-                (
-                    self.config.theme.tags_fg.unwrap_or(c.norm_fg),
-                    self.config.theme.tags_bg.unwrap_or(c.norm_bg),
-                )
-            };
             // Urgent tags blink: the caller flips `urgent_visible` once a
-            // second, so an urgent tag alternates inverted/normal.
-            let invert = urgent_visible && urgent & mask != 0;
-            self.text_box(x, w, label, TextColors { fg, bg, invert }, wfont, wlrpad);
+            // second.
+            let urgent = self.urgent_visible && self.urgent & mask != 0;
+            if let Some(bg) = self.config.theme.tags_bg {
+                FontSet::fill_rect(
+                    Canvas::new(&mut *self.pixels, self.width, self.height),
+                    x,
+                    0,
+                    w,
+                    self.height,
+                    bg,
+                );
+            }
+            if urgent {
+                self.bar
+                    .pill(self.pixels, self.width, self.height, x, w, URGENT, 255);
+            } else if selected {
+                self.bar.pill(
+                    self.pixels,
+                    self.width,
+                    self.height,
+                    x,
+                    w,
+                    0x00ff_ffff,
+                    SELECTED_ALPHA,
+                );
+            }
+            // Empty workspaces are dimmed; ones with windows are bright.
+            let fg = if selected || occupied || urgent {
+                c.sel_fg
+            } else {
+                self.config.theme.tags_fg.unwrap_or(DIMMED)
+            };
+            self.wfont.draw_text(
+                Canvas::new(&mut *self.pixels, self.width, self.height),
+                TextPlacement {
+                    x,
+                    y: 0,
+                    width: w,
+                    lpad: self.wlrpad / 2,
+                },
+                label,
+                fg,
+            );
             if selected {
                 self.underline_box(x, w);
             }
-
-            if occupied & mask != 0 {
-                let boxs = (wlrpad / 9).max(1) as i32;
-                let boxw = (wlrpad / 6 + 2).max(2);
-                let color = if invert { bg } else { fg };
-                let sx = x + boxs;
-                let sy = boxs;
-                let filled = is_selected && focused_tags & mask != 0;
-                if filled {
-                    FontSet::fill_rect(
-                        Canvas::new(&mut *self.pixels, width, height),
-                        sx,
-                        sy,
-                        boxw,
-                        boxw,
-                        color,
-                    );
-                } else {
-                    FontSet::fill_rect(
-                        Canvas::new(&mut *self.pixels, width, height),
-                        sx,
-                        sy,
-                        boxw,
-                        1,
-                        color,
-                    );
-                    FontSet::fill_rect(
-                        Canvas::new(&mut *self.pixels, width, height),
-                        sx,
-                        sy + boxw as i32 - 1,
-                        boxw,
-                        1,
-                        color,
-                    );
-                    FontSet::fill_rect(
-                        Canvas::new(&mut *self.pixels, width, height),
-                        sx,
-                        sy,
-                        1,
-                        boxw,
-                        color,
-                    );
-                    FontSet::fill_rect(
-                        Canvas::new(&mut *self.pixels, width, height),
-                        sx + boxw as i32 - 1,
-                        sy,
-                        1,
-                        boxw,
-                        color,
-                    );
-                }
-            }
             x += w as i32;
         }
-
         *x_out = x;
     }
 
@@ -455,31 +417,17 @@ impl DrawState<'_> {
         *x_out = x;
     }
 
-    fn draw_status_area(&mut self, x: i32) -> i32 {
+    fn draw_status_area(&mut self, x: i32, status_x: i32) {
         let width = self.width;
         let height = self.height;
         let c = self.c;
         let lrpad = self.bar.lrpad();
         let config = self.config;
         let is_selected = self.is_selected;
-        let status_width = self.status_width;
         let modules = self.modules;
         let monitor = self.monitor;
-        // Free strip up to the status slot: clear it, then (when enabled)
-        // draw the focused window's title Polybar-style. The tray overlays
-        // its clock-adjacent slot in a separate X window.
-        let status_reserved = if is_selected {
-            status_width.min(width)
-        } else {
-            0
-        };
-        let gap = if status_reserved > 0 {
-            self.bar.scaled_px(config.status_gap).min(width) as i32
-        } else {
-            0
-        };
-        let status_x = (width as i32 - status_reserved as i32 - gap).max(x);
-
+        let gap = self.bar.scaled_px(config.status_gap).min(width) as i32;
+        // The focused window's title (when enabled), then the status slot.
         if status_x > x && config.show_window_title && config.theme.show_title {
             FontSet::fill_rect(
                 Canvas::new(&mut *self.pixels, width, height),
@@ -489,9 +437,9 @@ impl DrawState<'_> {
                 height,
                 self.config.theme.title_bg.unwrap_or(c.norm_bg),
             );
-            self.draw_window_title(x, status_x);
+            self.draw_window_title(x, self.title_right.min(status_x));
         }
-        if is_selected && status_reserved > 0 {
+        if is_selected {
             let external_width =
                 if !config.theme.show_status || monitor.status_text.trim().is_empty() {
                     0
@@ -560,8 +508,6 @@ impl DrawState<'_> {
                 }
             }
         }
-
-        status_x
     }
 
     /// Draw the focused window's title in the free strip (Polybar-style
@@ -582,10 +528,10 @@ impl DrawState<'_> {
             .replace("{title}", self.title)
             .replace(
                 "{class}",
-                if self.title_class.is_empty() {
-                    "Window"
+                &if self.title_class.is_empty() {
+                    "Window".to_string()
                 } else {
-                    self.title_class
+                    capitalized(self.title_class)
                 },
             );
         let max_w = if self.config.title_max_width == 0 {
@@ -618,210 +564,66 @@ impl DrawState<'_> {
         );
     }
 
-    fn draw_network_labels(&mut self, x: i32, status_x: i32) -> NetworkLabels {
-        let width = self.width;
-        let height = self.height;
-        let c = self.c;
-        let network_span = self.network_span;
-        let network_text = self.network_text;
-        let active_popup = self.active_popup;
-        // Compact status labels are right-aligned immediately left of the
-        // status area. In dynamic-centre mode Caps Lock joins the clock group
-        // (and the tray only when centred); otherwise it remains in the
-        // launcher/status control cluster.
-        let mut right_limit = status_x;
-        let net = if self.config.theme.show_network {
-            network_span.filter(|&(nx, _)| nx >= x)
-        } else {
-            None
+    /// Draw the status icons; returns the box of the one whose popup is open.
+    fn draw_network_labels(&mut self, x: i32) -> Option<(i32, u32)> {
+        if !self.config.theme.show_network {
+            return None;
+        }
+        let span = self.network_span.filter(|&(nx, _)| nx >= x)?;
+        self.bar.draw_status_labels(
+            Canvas::new(&mut *self.pixels, self.width, self.height),
+            span.0,
+            self.network_text,
+            self.c.norm_fg,
+            self.c.sel_fg,
+        );
+        let Some(PopupAnchor::Status(icon)) = self.active_popup else {
+            return None;
         };
-        let network_left = net.map(|(nx, nw)| {
-            FontSet::fill_rect(
-                Canvas::new(&mut *self.pixels, width, height),
-                nx,
-                0,
-                nw,
-                height,
-                c.norm_bg,
-            );
-            self.bar.draw_status_labels(
-                Canvas::new(&mut *self.pixels, width, height),
-                nx,
-                network_text,
-                c.norm_fg,
-                c.sel_border,
-            );
-            right_limit = right_limit.min(nx);
-            nx
-        });
-        let status_overline = match (active_popup, net) {
-            (Some(PopupAnchor::Status(icon)), Some(span)) => {
-                status_label_index_for(network_text, icon)
-                    .and_then(|index| self.bar.status_label_span(span, network_text, index))
-            }
-            _ => None,
-        };
+        status_label_index_for(self.network_text, icon)
+            .and_then(|index| self.bar.status_label_span(span, self.network_text, index))
+    }
 
-        NetworkLabels {
-            network_left,
-            status_overline,
-            right_limit,
-            net,
+    /// Caps Lock in the right-hand control cluster.
+    fn draw_caps_launcher(&mut self, x: i32, status_x: i32, tray: u32) {
+        let caps_lock = clock_text_parts(self.clock_text).is_some_and(|(_, caps)| caps);
+        let ((caps_x, caps_sz), _) = self.bar.status_icon_prefix_spans(
+            self.network_span.filter(|_| self.config.theme.show_network),
+            status_x,
+            tray.min(self.monitor.bar_width),
+            self.config,
+            caps_lock,
+        );
+        if caps_lock && caps_x >= x && self.config.theme.show_caps {
+            self.draw_caps(caps_x, caps_sz);
         }
     }
 
-    fn draw_caps_launcher(
-        &mut self,
-        x: i32,
-        status_x: i32,
-        mut right_limit: i32,
-        net: Option<(i32, u32)>,
-        center_caps: bool,
-    ) -> (Option<i32>, i32) {
-        let width = self.width;
-        let height = self.height;
-        let c = self.c;
-        let config = self.config;
-        let clock_text = self.clock_text;
-        let tray = self.tray;
-        // Caps Lock is drawn here only in legacy layouts; in the default
-        // layout its measured cell is supplied by the dynamic Caps/clock
-        // centre group.
-        let caps_left = {
-            let caps_lock = clock_text_parts(clock_text).is_some_and(|(_, caps)| caps);
-            let (caps, _) = self
-                .bar
-                .status_icon_prefix_spans(net, status_x, tray, config, caps_lock);
-            let (caps_x, caps_sz) = caps;
-            if !center_caps && caps_lock && caps_x >= x && config.theme.show_caps {
-                let glyph_color = c.sel_border;
-                if let Some(glyph) = CAPS_ICON.chars().next() {
-                    self.bar.font.draw_icon_at_baseline(
-                        Canvas::new(&mut *self.pixels, width, height),
-                        Rect::new(caps_x, self.bar.font.baseline_y(height), caps_sz, caps_sz),
-                        glyph,
-                        glyph_color,
-                    );
-                }
-            }
-            // A hidden module contributes no right-side reservation: when
-            // Caps is toggled off the launcher (if visible) becomes the
-            // boundary, and when the launcher is hidden too the status area
-            // remains the only constraint.
-            if !center_caps && config.theme.show_caps {
-                right_limit = right_limit.min(caps_x.max(0));
-            }
-            (!center_caps && config.theme.show_caps).then_some(caps_x)
-        };
-
-        (caps_left, right_limit)
-    }
-
-    fn compute_clock_span(
-        &self,
-        x: i32,
-        right_limit: i32,
-        center_caps: bool,
-    ) -> (Option<(i32, u32)>, Option<CenterModuleLayout>) {
-        let config = self.config;
-        let tray = self.tray;
-        let clock_text = self.clock_text;
-        let full_width = self.monitor.bar_width;
-        let width = self.width;
-        if !config.theme.show_clock {
-            return (None, None);
+    fn draw_caps(&mut self, x: i32, size: u32) {
+        if let Some(glyph) = CAPS_ICON.chars().next() {
+            self.bar.font.draw_icon_centered_on_cap(
+                Canvas::new(&mut *self.pixels, self.width, self.height),
+                Rect::new(x, 0, size, size),
+                glyph,
+                self.c.sel_fg,
+            );
         }
-        // The dynamic center module anchors the clock (and in legacy mode its
-        // tray) to the monitor midpoint. In after-Caps mode, the separate tray
-        // is accounted for by the right-side control cluster. Drawing and click
-        // handling share the same measured geometry.
-        let dynamic_center = config.dynamic_center_module;
-        let dynamic_layout = if dynamic_center {
-            let active_tray = if config.show_systray
-                && config.systray_centered
-                && !config.systray_after_caps_lock_active()
-            {
-                tray
-            } else {
-                0
-            };
-            let tray_gap = if active_tray > 1 {
-                self.bar.scaled_px(config.systray_network_gap)
-            } else {
-                0
-            };
-            if center_caps {
-                self.bar.center_module_layout_with_caps(
-                    CenterCapsInput {
-                        left: x,
-                        right: right_limit,
-                        full_width: width,
-                        tray_width: active_tray,
-                        tray_gap,
-                        caps_width: if config.theme.show_caps {
-                            self.bar.caps_icon_size()
-                        } else {
-                            0
-                        },
-                        caps_gap: self.bar.scaled_px(config.systray_network_gap),
-                    },
-                    clock_text,
-                )
-            } else {
-                self.bar.center_module_layout(
-                    x,
-                    right_limit,
-                    width,
-                    clock_text,
-                    active_tray,
-                    tray_gap,
-                )
-            }
-        } else {
-            None
-        };
-        let clock_span = if dynamic_center {
-            dynamic_layout.map(|layout| layout.clock_span)
-        } else {
-            self.bar
-                .clock_span(full_width, clock_text)
-                .filter(|(cx, cw)| {
-                    *cx >= x
-                        && cx.saturating_add(*cw as i32) <= right_limit
-                        && cx.saturating_add(*cw as i32) <= width as i32
-                })
-        };
-        (clock_span, dynamic_layout)
     }
 
-    fn draw_clock(
-        &mut self,
-        x: i32,
-        clock_span: Option<(i32, u32)>,
-        dynamic_layout: Option<CenterModuleLayout>,
-    ) -> Option<(i32, u32)> {
+    fn draw_clock(&mut self, x: i32, layout: Option<CenterModuleLayout>) -> Option<(i32, u32)> {
+        let clock_span = layout.map(|l| l.clock_span);
         let width = self.width;
         let height = self.height;
         let c = self.c;
         let wlrpad = self.wlrpad;
         let clock_text = self.clock_text;
-        if let Some((caps_x, caps_sz)) = dynamic_layout.and_then(|layout| layout.caps_span) {
+        // The centred layout only reports a Caps span while Caps Lock is on.
+        if let Some((caps_x, caps_sz)) = layout.and_then(|l| l.caps_span) {
             if caps_x >= x && self.config.theme.show_caps {
-                // The centre layout only reports a Caps span while Caps
-                // Lock is active, so this is always the locked indicator.
-                let glyph_color = c.sel_bg;
-                if let Some(glyph) = CAPS_ICON.chars().next() {
-                    self.bar.font.draw_icon_at_baseline(
-                        Canvas::new(&mut *self.pixels, width, height),
-                        Rect::new(caps_x, self.bar.font.baseline_y(height), caps_sz, caps_sz),
-                        glyph,
-                        glyph_color,
-                    );
-                }
+                self.draw_caps(caps_x, caps_sz);
             }
         }
 
-        let mut clock_overline = None;
         if let Some((cx, cw)) = clock_span.filter(|_| self.config.theme.show_clock) {
             let left_pad = if self.config.theme.clock_padding > 0 {
                 self.bar.scaled_px(self.config.theme.clock_padding) / 2
@@ -861,7 +663,7 @@ impl DrawState<'_> {
                             Canvas::new(&mut *self.pixels, width, height),
                             Rect::new(pen, 0, clock_sz, clock_sz),
                             glyph,
-                            c.sel_border,
+                            c.sel_fg,
                         );
                     }
                     pen = pen
@@ -883,13 +685,7 @@ impl DrawState<'_> {
                         .saturating_add(label_width as i32)
                         .saturating_add(separator as i32);
                 }
-                let drawn = pen.saturating_sub(separator as i32).saturating_sub(start);
-                clock_overline = Some((start, drawn.max(0) as u32));
             } else {
-                clock_overline = Some((
-                    cx.saturating_add(left_pad.min(i32::MAX as u32) as i32),
-                    self.bar.clock_font().text_width(clock_text),
-                ));
                 self.bar.clock_font().draw_text(
                     Canvas::new(&mut *self.pixels, width, height),
                     TextPlacement {
@@ -904,74 +700,91 @@ impl DrawState<'_> {
             }
         }
 
-        clock_overline
+        clock_span
+    }
+}
+
+impl Bar {
+    /// A rounded highlight behind the item at `x..x + w`, with the same gap
+    /// above and below.
+    #[allow(clippy::too_many_arguments)]
+    fn pill(
+        &self,
+        pixels: &mut [u32],
+        width: u32,
+        height: u32,
+        x: i32,
+        w: u32,
+        color: u32,
+        alpha: u8,
+    ) {
+        let inset_y = self.scaled_px(PILL_INSET_Y).min(height / 4);
+        let inset_x = self.scaled_px(PILL_INSET_X).min(w / 4);
+        blend_round_rect(
+            pixels,
+            (width, height),
+            Rect::new(
+                x.saturating_add(inset_x as i32),
+                inset_y as i32,
+                w - 2 * inset_x,
+                height - 2 * inset_y,
+            ),
+            self.scaled_px(PILL_RADIUS),
+            color,
+            alpha,
+        );
     }
 
-    fn draw_overlines(
-        &mut self,
-        clock_overline: Option<(i32, u32)>,
-        status_overline: Option<(i32, u32)>,
-    ) {
-        let width = self.width;
-        let height = self.height;
-        let c = self.c;
-        let active_popup = self.active_popup;
-        let config = self.config;
-        let launcher_overline = config
-            .theme
-            .show_launcher
-            .then(|| self.bar.menu_icon_span());
-        let overline = popup_overline_span(
-            active_popup,
-            clock_overline,
-            launcher_overline,
-            status_overline,
-        );
-        if let Some((ox, ow)) = overline {
-            FontSet::fill_rect(
-                Canvas::new(&mut *self.pixels, width, height),
-                ox,
-                POPUP_OVERLINE_Y,
-                ow,
-                self.bar.scaled_px(POPUP_OVERLINE_HEIGHT),
-                c.sel_bg,
+    fn highlight(&self, pixels: &mut [u32], width: u32, height: u32, x: i32, w: u32, alpha: u8) {
+        self.pill(pixels, width, height, x, w, 0x00ff_ffff, alpha);
+    }
+}
+
+/// Blend `color` over a rounded rectangle, with smoothed corners.
+pub(crate) fn blend_round_rect(
+    pixels: &mut [u32],
+    (width, height): (u32, u32),
+    rect: Rect,
+    radius: u32,
+    color: u32,
+    alpha: u8,
+) {
+    let radius = radius.min(rect.w / 2).min(rect.h / 2) as f32;
+    let (w, h) = (rect.w as f32, rect.h as f32);
+    for row in 0..rect.h {
+        for column in 0..rect.w {
+            let (px, py) = (
+                i64::from(rect.x) + i64::from(column),
+                i64::from(rect.y) + i64::from(row),
             );
-        }
-        // Permanent themed overline across the full bar width.
-        if let Some(color) = config.theme.overline_color {
-            FontSet::fill_rect(
-                Canvas::new(&mut *self.pixels, width, height),
-                0,
-                0,
-                width,
-                config.theme.overline_height,
-                color,
-            );
+            if px < 0 || py < 0 || px >= i64::from(width) || py >= i64::from(height) {
+                continue;
+            }
+            // Distance of the pixel centre from the corner's circle centre.
+            let (cx, cy) = (column as f32 + 0.5, row as f32 + 0.5);
+            let dx = (radius - cx).max(cx - (w - radius)).max(0.0);
+            let dy = (radius - cy).max(cy - (h - radius)).max(0.0);
+            let coverage = (radius - dx.hypot(dy) + 0.5).clamp(0.0, 1.0);
+            let a = (f32::from(alpha) * coverage).round() as u32;
+            let Some(pixel) = pixels.get_mut(py as usize * width as usize + px as usize) else {
+                continue;
+            };
+            let mix = |shift: u32| {
+                let under = (*pixel >> shift) & 0xff;
+                let over = (color >> shift) & 0xff;
+                ((under * (255 - a) + over * a) / 255) << shift
+            };
+            *pixel = (*pixel & 0xff00_0000) | mix(16) | mix(8) | mix(0);
         }
     }
 }
 
-/// Mix a column of the finished frame toward white, so the hovered item
-/// stands out whatever it draws.
-pub(crate) fn light_span(pixels: &mut [u32], width: u32, (x, w): (i32, u32)) {
-    let width = width as usize;
-    if width == 0 {
-        return;
-    }
-    let from = usize::try_from(x.max(0)).unwrap_or(0).min(width);
-    let to = usize::try_from(i64::from(x) + i64::from(w))
-        .unwrap_or(0)
-        .min(width);
-    let lift = |v: u32| v + (255 - v) * 15 / 100;
-    for row in pixels.chunks_exact_mut(width) {
-        for pixel in &mut row[from..to.max(from)] {
-            let p = *pixel;
-            *pixel = (p & 0xff00_0000)
-                | (lift((p >> 16) & 0xff) << 16)
-                | (lift((p >> 8) & 0xff) << 8)
-                | lift(p & 0xff);
-        }
-    }
+fn capitalized(name: &str) -> String {
+    let mut chars = name.chars();
+    chars
+        .next()
+        .map(|c| c.to_uppercase().chain(chars).collect())
+        .unwrap_or_default()
 }
 
 /// Convert one opaque RGB pixel to a premultiplied ARGB pixel at `opacity`.

@@ -88,16 +88,7 @@ impl Wm {
         }
         let (occupied, urgent) = self.occupied_and_urgent_tags(mon_idx);
         let systray_width = self.systray_width_for(mon_idx);
-        let status_width = self.status_width(mon_idx);
         let is_selected = mon_idx == self.focused_monitor;
-        let focused_tags = if is_selected {
-            self.focused_client()
-                .and_then(|k| self.clients.get(k))
-                .filter(|c| c.monitor == mon_idx && c.is_visible_on(mon.selected_tags))
-                .map_or(0, |c| c.tags)
-        } else {
-            0
-        };
         let (title, title_class) = self
             .focused_client()
             .and_then(|k| self.clients.get(k))
@@ -113,8 +104,24 @@ impl Wm {
             .hover
             .filter(|(idx, _)| *idx == mon_idx)
             .and_then(|(_, x)| self.hover_span(mon_idx, x));
+        let status_x = self.status_x(mon_idx).unwrap_or(0);
+        let mut title_right = status_x;
+        if let Some((x, _)) = network_span {
+            title_right = title_right.min(x);
+        }
+        // Room for the tray and Caps Lock, which sit left of the status icons.
+        let caps = if self.caps_lock {
+            self.bar.caps_icon_size()
+        } else {
+            0
+        };
+        let controls = systray_width.saturating_add(caps);
+        if controls > 1 {
+            let gaps = self.bar.scaled_px(self.config.systray_network_gap) * 3;
+            title_right = title_right.saturating_sub((controls + gaps) as i32);
+        }
+        let clock_layout = self.center_module_layout_for_monitor(mon_idx);
         let conn = &self.conn;
-        let _atoms = &self.atoms;
         let bar = &self.bar;
         let config = self.config;
         let mon = &self.monitors[mon_idx];
@@ -126,14 +133,15 @@ impl Wm {
             urgent,
             hide_vacant: self.hide_vacant_tags,
             urgent_visible: self.urgent_blink,
-            focused_tags,
             systray_width,
-            status_width,
             modules: &self.system_modules,
             title,
             title_class,
             is_selected,
             clock_text: &self.clock_text,
+            status_x,
+            title_right,
+            clock_layout,
             network_text: &self.network_text,
             network_span,
             active_popup,
@@ -436,6 +444,17 @@ impl Wm {
             return None;
         }
         let left = self.prefix_width(mon_idx);
+        if self.config.clock_right {
+            let span = self
+                .bar
+                .right_clock_span(monitor.bar_width, &self.clock_text)
+                .filter(|&(x, _)| x >= left)?;
+            return Some(CenterModuleLayout {
+                caps_span: None,
+                clock_span: span,
+                tray_clock_right: Some(self.bar.clock_text_right_for_span(span)),
+            });
+        }
 
         let network = self.network_span(mon_idx);
         let mut right = self.status_x(mon_idx)?;
@@ -562,7 +581,14 @@ impl Wm {
         } else {
             full.saturating_sub(tray)
         };
-        Some(width as i32 - reserved as i32 - gap)
+        let clock = if self.config.clock_right && self.config.theme.show_clock {
+            self.bar
+                .right_clock_span(width, &self.clock_text)
+                .map_or(0, |(x, _)| width as i32 - x)
+        } else {
+            0
+        };
+        Some(width as i32 - clock - reserved as i32 - gap)
     }
 
     /// Box `(x, width)` of the first status label for `kind` on monitor

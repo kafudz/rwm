@@ -439,8 +439,13 @@ impl FontSet {
 
     /// Baseline used by [`Self::draw_text`] for a line vertically centred in
     /// an image of `image_height` pixels.
+    ///
+    /// The capital letters are what gets centred, not the line box: the box
+    /// also holds descender room, which would leave digits and capitals with
+    /// unequal gaps above and below.
     pub fn baseline_y(&self, image_height: u32) -> i32 {
-        let baseline = (image_height as i64 - self.height as i64) / 2 + self.ascent as i64;
+        let cap_top = (image_height as i64 - self.cap_height as i64) / 2;
+        let baseline = cap_top + self.cap_height as i64 + self.cap_ymin as i64;
         baseline.clamp(i32::MIN as i64, i32::MAX as i64) as i32
     }
 

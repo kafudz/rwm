@@ -22,7 +22,7 @@ pub const DEFAULT_DPI: f32 = 96.0;
 /// Reference bar height for the default typography and spacing.
 pub const BASE_BAR_HEIGHT: u32 = 32;
 
-const GRAY1: u32 = rgb(0x12, 0x13, 0x14);
+const GRAY1: u32 = rgb(0x1e, 0x1f, 0x22);
 const GRAY2: u32 = rgb(0x44, 0x44, 0x44);
 const GRAY4: u32 = rgb(0xee, 0xee, 0xee);
 const CYAN: u32 = rgb(0x00, 0x55, 0x77);
@@ -230,6 +230,9 @@ pub struct Config {
     /// right-side controls need room; the workspace/layout prefix remains a
     /// hard left boundary. When false, the clock uses its legacy fixed midpoint.
     pub dynamic_center_module: bool,
+    /// Put the clock at the far right, after the status icons, like the
+    /// macOS menu bar. Takes precedence over centring it.
+    pub clock_right: bool,
     /// Place the tray immediately before the right-side network status
     /// cluster (and before the external status/modules). Takes effect when
     /// neither `systray_after_caps_lock` nor `systray_centered` is active.
@@ -260,6 +263,7 @@ impl Config {
     /// clock. The legacy after-Caps mode remains available as an override.
     pub fn caps_lock_centered_with_clock(&self) -> bool {
         self.dynamic_center_module
+            && !self.clock_right
             && !self.caps_before_network
             && !self.systray_after_caps_lock_active()
     }
@@ -545,9 +549,9 @@ pub const DEFAULT_CONFIG: Config = Config {
     hide_vacant_tags: false,
     top_bar: true,
     bar_opacity: 255,
-    show_window_title: false,
-    title_max_width: 0,
-    title_format: "{title}",
+    show_window_title: true,
+    title_max_width: 240,
+    title_format: "{class}",
     theme: BarTheme {
         show_tags: true,
         show_layout: true,
@@ -582,10 +586,10 @@ pub const DEFAULT_CONFIG: Config = Config {
     dpi: DEFAULT_DPI,
     bar_height: BASE_BAR_HEIGHT,
     status_gap: 7,
-    font: "RobotoMono Nerd Font:size=16",
-    workspace_font: "RobotoMono Nerd Font:size=16",
-    workspace_font_size: Some(16.0),
-    layout_font: "RobotoMono Nerd Font:size=16",
+    font: "RobotoMono Nerd Font:size=14",
+    workspace_font: "RobotoMono Nerd Font:size=14",
+    workspace_font_size: Some(14.0),
+    layout_font: "RobotoMono Nerd Font:size=14",
     colors: Colors {
         norm_fg: GRAY4,
         norm_bg: GRAY1,
@@ -644,6 +648,7 @@ pub const DEFAULT_CONFIG: Config = Config {
     systray_after_caps_lock: false,
     systray_centered: false,
     dynamic_center_module: true,
+    clock_right: true,
     systray_before_network: true,
     systray_spacing: 12,
     systray_network_gap: 10,
@@ -818,13 +823,13 @@ mod tests {
         assert_eq!(DEFAULT_CONFIG.bar_height, BASE_BAR_HEIGHT);
         assert_eq!(DEFAULT_CONFIG.master_factor, 0.50);
         assert_eq!(DEFAULT_CONFIG.refresh_rate, 60);
-        assert_eq!(DEFAULT_CONFIG.font, "RobotoMono Nerd Font:size=16");
+        assert_eq!(DEFAULT_CONFIG.font, "RobotoMono Nerd Font:size=14");
         assert_eq!(
             DEFAULT_CONFIG.workspace_font,
-            "RobotoMono Nerd Font:size=16"
+            "RobotoMono Nerd Font:size=14"
         );
-        assert_eq!(DEFAULT_CONFIG.workspace_font_size, Some(16.0));
-        assert_eq!(DEFAULT_CONFIG.layout_font, "RobotoMono Nerd Font:size=16");
+        assert_eq!(DEFAULT_CONFIG.workspace_font_size, Some(14.0));
+        assert_eq!(DEFAULT_CONFIG.layout_font, "RobotoMono Nerd Font:size=14");
         assert_eq!(DEFAULT_CONFIG.systray_icon_size, 16);
         const {
             assert!(!DEFAULT_CONFIG.systray_after_caps_lock);
@@ -843,6 +848,7 @@ mod tests {
     #[test]
     fn caps_lock_joins_the_clock_only_in_dynamic_centred_mode() {
         let mut config = DEFAULT_CONFIG;
+        config.clock_right = false;
         assert!(!config.caps_lock_centered_with_clock());
         config.caps_before_network = false;
         assert!(config.caps_lock_centered_with_clock());

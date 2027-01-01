@@ -81,8 +81,8 @@ xdotool key Escape
 sleep 1
 [ -z "$(win 'rwm menu')" ] || fail "menu did not close"
 
-# Calendar opens on clock click (centre of the bar) and closes on Escape.
-xdotool mousemove --sync 640 18
+# Calendar opens on clock click (far right of the bar) and closes on Escape.
+xdotool mousemove --sync 1230 18
 xdotool click 1
 sleep 3
 [ -n "$(win 'rwm calendar')" ] || fail "calendar did not open"

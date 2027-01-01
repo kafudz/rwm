@@ -461,7 +461,6 @@ fn status_label_width_uses_measured_text_and_compact_padding() {
 
 #[test]
 fn popup_overline_finds_the_clicked_status_label() {
-    assert_eq!((POPUP_OVERLINE_Y, POPUP_OVERLINE_HEIGHT), (0, 2));
     let text = "WIFI VOL";
     assert_eq!(status_label_index_for(text, StatusIcon::Network), Some(0));
     assert_eq!(status_label_index_for(text, StatusIcon::Volume), Some(1));
@@ -703,4 +702,16 @@ fn status_label_layout_keeps_connection_names_with_spaces_one_item() {
     assert_eq!(status_label_index_for(text, StatusIcon::Network), Some(0));
     assert_eq!(status_label_index_for(text, StatusIcon::Volume), Some(1));
     assert_eq!(status_label_index_for(text, StatusIcon::Power), Some(2));
+}
+
+#[test]
+fn highlight_leaves_equal_gaps_and_rounds_the_corners() {
+    let mut pixels = vec![0u32; 20 * 20];
+    let rect = crate::util::Rect::new(2, 4, 16, 12);
+    crate::bar::draw::blend_round_rect(&mut pixels, (20, 20), rect, 6, 0x00ff_ffff, 255);
+    let painted = |y: usize| pixels[y * 20..(y + 1) * 20].iter().any(|&p| p != 0);
+    assert_eq!((0..20).find(|&y| painted(y)), Some(4));
+    assert_eq!((0..20).rfind(|&y| painted(y)), Some(15));
+    assert_eq!(pixels[10 * 20 + 10], 0x00ff_ffff);
+    assert!(pixels[4 * 20 + 2] < 0x0040_4040, "corner stays clear");
 }

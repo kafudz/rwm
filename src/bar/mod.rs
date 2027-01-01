@@ -71,10 +71,8 @@ const STATUS_LABEL_GAP: u32 = 8;
 const STATUS_LABEL_LEFT_PAD: u32 = 2;
 /// Right inset after the final status label (the bar's right padding), at 96 DPI.
 const STATUS_LABEL_RIGHT_PAD: u32 = 9;
-/// Accent line drawn at the top of the bar above the active popup label.
-const POPUP_OVERLINE_HEIGHT: u32 = 2;
-/// Vertical inset of that accent line; it hugs the bar's top edge.
-const POPUP_OVERLINE_Y: i32 = 0;
+/// Space right of a clock placed at the far right, at 96 DPI.
+const CLOCK_RIGHT_MARGIN: u32 = 4;
 
 /// Which bar control opened the active popup.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -98,7 +96,7 @@ pub struct CenterModuleLayout {
     pub tray_clock_right: Option<i32>,
 }
 
-mod draw;
+pub(crate) mod draw;
 mod layout;
 
 pub use self::draw::BarDraw;
@@ -627,7 +625,7 @@ impl Bar {
     /// Horizontal span `(x, width)` of the clock box, centred on a bar of
     /// `full_width` pixels. `None` when there is no clock text. The box is the
     /// rendered clock content plus `lrpad`, like every other bar label.
-    fn clock_span_width(&self, text: &str) -> Option<u32> {
+    pub(crate) fn clock_span_width(&self, text: &str) -> Option<u32> {
         if text.is_empty() {
             return None;
         }
@@ -651,6 +649,13 @@ impl Bar {
             None => self.workspace_text_width(text),
         };
         Some(content_width.saturating_add(self.workspace_lrpad()))
+    }
+
+    /// The clock box at the far right of a bar, as macOS places it.
+    pub(crate) fn right_clock_span(&self, bar_width: u32, text: &str) -> Option<(i32, u32)> {
+        let width = self.clock_span_width(text)?;
+        let right = bar_width.checked_sub(self.scaled_px(CLOCK_RIGHT_MARGIN))?;
+        Some((i32::try_from(right.checked_sub(width)?).ok()?, width))
     }
 
     /// Horizontal clock span centered inside an available bar interval. The

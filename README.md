@@ -118,6 +118,15 @@ short-lived child, so no external menu/dmenu binary is required:
 - **Power** (click the right-edge power button): lock, log out, reboot, and
   shut down.
 
+## Menu bar
+
+The bar is laid out like the macOS menu bar: menu button, workspaces, layout
+icon and the focused app's name on the left; tray, status icons and the clock
+on the right. The current workspace and the open or hovered item sit on a
+rounded highlight; empty workspaces are dimmed. Text is centred on the height
+of the capital letters. Set `clock_right: false` in `src/config.rs` to centre
+the clock instead, or `show_window_title: false` to hide the app name.
+
 ## Notifications
 
 rwm is its own notification daemon (`org.freedesktop.Notifications`), so
