@@ -1,27 +1,26 @@
 use super::*;
 
 #[test]
-fn gamma_blend_endpoints_and_identity() {
+fn xft_blend_endpoints_and_identity() {
     assert_eq!(blend_pixel(0xffffff, 0x000000, 0), 0x000000);
     assert_eq!(blend_pixel(0xffffff, 0x000000, 255), 0xffffff);
     assert_eq!(blend_pixel(0x123456, 0x123456, 100), 0x123456);
-    // Every sRGB code survives a round trip through linear light.
-    for code in 0..=255u32 {
-        assert_eq!(linear_to_srgb(srgb_to_linear_table()[code as usize]), code);
-    }
 }
 
 #[test]
-fn gamma_blend_is_monotonic_and_keeps_light_text_weight() {
+fn xft_blend_is_monotonic_and_matches_polybar_alpha() {
     let mut last = 0;
     for alpha in 0..=255 {
         let green = (blend_pixel(0xffffff, 0x000000, alpha) >> 8) & 0xff;
         assert!(green >= last);
         last = green;
     }
-    // Half coverage of white on black is ~188 in sRGB, not the naive 128.
+    // Xft/Polybar composites the glyph mask over sRGB channels: half coverage
+    // of white on black is the straight midpoint, not a linear-light curve.
     let half = blend_pixel(0xffffff, 0x000000, 128) & 0xff;
-    assert!((180..=195).contains(&half), "got {half}");
+    assert_eq!(half, 128);
+    // Rounded division preserves the last level on very thin coverage.
+    assert_eq!(blend_pixel(0xffffff, 0x000000, 1) & 0xff, 1);
 }
 
 #[test]
@@ -36,8 +35,8 @@ fn dpi_helpers_handle_96_baseline() {
 #[test]
 fn parses_xft_pattern() {
     assert_eq!(
-        parse_pattern("RobotoMono Nerd Font:size=12"),
-        ("RobotoMono Nerd Font".to_string(), 12.0)
+        parse_pattern("JetBrainsMono Nerd Font:size=12"),
+        ("JetBrainsMono Nerd Font".to_string(), 12.0)
     );
     assert_eq!(parse_pattern("fixed"), ("fixed".to_string(), 12.0));
 }
@@ -93,7 +92,7 @@ fn inline_icon_is_centered_on_text_cap_height() {
 
 #[test]
 fn loads_nerd_font_and_measures_glyphs() {
-    if let Ok(font) = FontSet::load("RobotoMono Nerd Font:size=12") {
+    if let Ok(font) = FontSet::load("JetBrainsMono Nerd Font:size=12") {
         assert!(font.height > 0);
         let plain = font.text_width("T");
         // Use a standard ASCII character instead of a Nerd Font glyph,
@@ -106,7 +105,7 @@ fn loads_nerd_font_and_measures_glyphs() {
 
 #[test]
 fn sized_load_overrides_pattern_size() {
-    if let Ok(font) = FontSet::load_sized("RobotoMono Nerd Font:size=12", Some(16.0)) {
+    if let Ok(font) = FontSet::load_sized("JetBrainsMono Nerd Font:size=12", Some(16.0)) {
         assert!((font.size() - 16.0).abs() < f32::EPSILON);
         assert!(font.height >= 16);
     }
@@ -114,14 +113,14 @@ fn sized_load_overrides_pattern_size() {
 
 #[test]
 fn dpi_load_preserves_pixel_size_at_96_dpi() {
-    if let Ok(font) = FontSet::load_with_dpi("RobotoMono Nerd Font:size=16", None, 96.0, false) {
+    if let Ok(font) = FontSet::load_with_dpi("JetBrainsMono Nerd Font:size=16", None, 96.0, false) {
         assert!((font.size() - 16.0).abs() < f32::EPSILON);
     }
 }
 
 #[test]
 fn fitted_icons_fill_their_cell_and_are_cached() {
-    if let Ok(font) = FontSet::load("RobotoMono Nerd Font:size=14") {
+    if let Ok(font) = FontSet::load("JetBrainsMono Nerd Font:size=14") {
         let (w, h) = (32usize, 32usize);
         let ink = |c: char| {
             let mut buf = vec![0u32; w * h];
@@ -193,7 +192,7 @@ fn fitted_icons_fill_their_cell_and_are_cached() {
 
 #[test]
 fn glyph_cache_hands_out_shared_bitmaps() {
-    if let Ok(font) = FontSet::load("RobotoMono Nerd Font:size=12") {
+    if let Ok(font) = FontSet::load("JetBrainsMono Nerd Font:size=12") {
         let a = font.glyph('A').expect("A should have a glyph");
         let b = font.glyph('A').expect("A should stay cached");
         assert!(std::rc::Rc::ptr_eq(&a, &b));

@@ -11,7 +11,6 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
-use std::sync::OnceLock;
 
 use anyhow::{anyhow, Result};
 use fontdb::{Database, Family, Query};
@@ -327,6 +326,8 @@ impl FontSet {
         candidates.extend([
             "Symbols Nerd Font".to_string(),
             "Symbols Nerd Font Mono".to_string(),
+            "JetBrainsMono Nerd Font".to_string(),
+            "JetBrainsMono Nerd Font Mono".to_string(),
             "VictorMono Nerd Font".to_string(),
             "RobotoMono Nerd Font".to_string(),
             "monospace".to_string(),
@@ -844,48 +845,12 @@ impl FontSet {
     }
 }
 
-/// sRGB code (0..=255) to linear light scaled to 0..=65535.
-fn srgb_to_linear_table() -> &'static [u32; 256] {
-    static TABLE: OnceLock<[u32; 256]> = OnceLock::new();
-    TABLE.get_or_init(|| {
-        let mut table = [0u32; 256];
-        for (code, slot) in table.iter_mut().enumerate() {
-            let c = code as f32 / 255.0;
-            let linear = if c <= 0.04045 {
-                c / 12.92
-            } else {
-                ((c + 0.055) / 1.055).powf(2.4)
-            };
-            *slot = (linear * 65535.0).round().clamp(0.0, 65535.0) as u32;
-        }
-        table
-    })
-}
-
-/// Nearest sRGB code for a linear-light value in 0..=65535.
-fn linear_to_srgb(linear: u32) -> u32 {
-    let table = srgb_to_linear_table();
-    let above = table.partition_point(|&v| v < linear);
-    match above {
-        0 => 0,
-        256.. => 255,
-        i => {
-            // Pick whichever neighbouring code is closer in linear light.
-            if linear - table[i - 1] <= table[i] - linear {
-                (i - 1) as u32
-            } else {
-                i as u32
-            }
-        }
-    }
-}
-
 /// Blend `fg` over `dst` (both 0xRRGGBB) with glyph coverage `alpha` (0..=255).
 ///
-/// Mixing happens in linear light instead of on gamma-encoded values. Plain
-/// sRGB blending makes light text on a dark bar look thin and uneven; linear
-/// blending keeps stroke weight consistent for every colour pair. Opaque and
-/// empty coverage short-circuit, so only antialiased edge pixels pay for it.
+/// Polybar/Xft composites glyph masks directly on sRGB channel values with
+/// source-over alpha, rather than darkening the edge coverage through a
+/// linear-light round trip. Matching that gives the same crisp, evenly weighted
+/// text as Polybar; rounded division keeps thin strokes from losing a level.
 fn blend_pixel(fg: u32, dst: u32, alpha: u32) -> u32 {
     let alpha = alpha.min(255);
     if alpha == 0 || fg & 0x00ff_ffff == dst & 0x00ff_ffff {
@@ -894,12 +859,11 @@ fn blend_pixel(fg: u32, dst: u32, alpha: u32) -> u32 {
     if alpha == 255 {
         return fg & 0x00ff_ffff;
     }
-    let table = srgb_to_linear_table();
     let inv = 255 - alpha;
     let mix = |shift: u32| {
-        let f = table[((fg >> shift) & 0xff) as usize];
-        let d = table[((dst >> shift) & 0xff) as usize];
-        linear_to_srgb((f * alpha + d * inv + 127) / 255)
+        let f = (fg >> shift) & 0xff;
+        let d = (dst >> shift) & 0xff;
+        (f * alpha + d * inv + 127) / 255
     };
     (mix(16) << 16) | (mix(8) << 8) | mix(0)
 }

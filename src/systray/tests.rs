@@ -50,15 +50,16 @@ fn centered_tray_gap_is_measured_to_first_icon_and_keeps_internal_spacing() {
     config.systray_centered = true;
     let two_icons = tray(vec![icon(2, true), icon(3, true)]);
 
+    let spacing = config.systray_spacing;
     assert_eq!(tray_leading_spacing(&config), 0);
-    assert_eq!(tray_spacing(&config), 12);
+    assert_eq!(tray_spacing(&config), spacing);
     // Two icon widths + one internal gap + one trailing inset.
-    assert_eq!(two_icons.width(&config), 2 * 16 + 2 * 12);
+    assert_eq!(two_icons.width(&config), 2 * 16 + 2 * spacing);
 
     config.systray_centered = false;
-    assert_eq!(tray_leading_spacing(&config), 12);
+    assert_eq!(tray_leading_spacing(&config), spacing);
     // Legacy layout retains both outer insets.
-    assert_eq!(two_icons.width(&config), 2 * 16 + 3 * 12);
+    assert_eq!(two_icons.width(&config), 2 * 16 + 3 * spacing);
 }
 
 #[test]
@@ -70,7 +71,8 @@ fn after_caps_lock_tray_has_no_leading_spacing_without_centering() {
     assert!(config.systray_after_caps_lock_active());
     assert_eq!(tray_leading_spacing(&config), 0);
     let two_icons = tray(vec![icon(2, true), icon(3, true)]);
-    assert_eq!(two_icons.width(&config), 2 * 16 + 2 * 12);
+    let spacing = config.systray_spacing;
+    assert_eq!(two_icons.width(&config), 2 * 16 + 2 * spacing);
 }
 
 #[test]
@@ -81,20 +83,25 @@ fn failed_tray_reserves_minimum_width() {
 }
 
 #[test]
-fn network_gap_is_independent_of_internal_tray_spacing() {
+fn default_tray_gaps_match_the_status_icon_gap() {
     let config = &crate::config::DEFAULT_CONFIG;
-    assert_eq!(tray_network_gap(config), 10);
-    assert_eq!(tray_spacing(config), 12);
+    assert_eq!(config.systray_spacing, crate::config::STATUS_ICON_GAP);
+    assert_eq!(config.systray_network_gap, crate::config::STATUS_ICON_GAP);
+    assert_eq!(tray_network_gap(config), crate::config::STATUS_ICON_GAP);
+    assert_eq!(tray_spacing(config), crate::config::STATUS_ICON_GAP);
 }
 
 #[test]
 fn tray_metrics_scale_with_dpi_and_respect_bar_height() {
     let mut config = crate::config::DEFAULT_CONFIG;
     assert_eq!(tray_icon_limit(&config), 16);
-    assert_eq!(tray_spacing(&config), 12);
+    assert_eq!(tray_spacing(&config), crate::config::STATUS_ICON_GAP);
     config.dpi = 144.0;
     assert_eq!(tray_icon_limit(&config), 24);
-    assert_eq!(tray_spacing(&config), 18);
+    assert_eq!(
+        tray_spacing(&config),
+        crate::config::STATUS_ICON_GAP * 3 / 2
+    );
     config.dpi = 96.0;
     config.bar_height = 16;
     assert_eq!(tray_icon_limit(&config), 8);
@@ -106,15 +113,16 @@ fn tray_follows_the_centered_clock_and_stays_before_status_controls() {
     config.systray_after_caps_lock = false;
     config.systray_centered = true;
     let mon = Rect::new(0, 0, 1920, 32);
+    let gap = config.systray_network_gap as i32;
     assert_eq!(
         tray_x(mon, 64, 40, Some(1200), None, Some(1020), &config),
-        Some(1030)
+        Some(1020 + gap)
     );
 
     let offset_monitor = Rect::new(100, 0, 1001, 32);
     assert_eq!(
         tray_x(offset_monitor, 64, 40, Some(800), None, Some(560), &config),
-        Some(670)
+        Some(100 + 560 + gap)
     );
 }
 
@@ -124,14 +132,16 @@ fn centered_tray_stays_before_the_launcher_control_cluster() {
     config.systray_after_caps_lock = false;
     config.systray_centered = true;
     let mon = Rect::new(0, 0, 1600, 32);
-    // Clock content ends at 769; the first tray pixel starts after 10 px.
-    // A 200 px tray leaves the same 10 px gap before MENU at x=989.
+    let gap = config.systray_network_gap as i32;
+    // Clock content ends at 769; the first tray pixel starts after the
+    // status-icon gap, and the last ends the same gap before MENU at 989.
+    let fit = 989 - gap - (769 + gap);
     assert_eq!(
-        tray_x(mon, 200, 0, Some(989), None, Some(769), &config),
-        Some(779)
+        tray_x(mon, fit as u32, 0, Some(989), None, Some(769), &config),
+        Some(769 + gap)
     );
     assert_eq!(
-        tray_x(mon, 201, 0, Some(989), None, Some(769), &config),
+        tray_x(mon, fit as u32 + 1, 0, Some(989), None, Some(769), &config),
         None
     );
 }
@@ -155,16 +165,17 @@ fn tray_is_placed_immediately_after_caps_lock_anchor() {
     config.systray_after_caps_lock = true;
     config.systray_centered = false;
     let mon = Rect::new(0, 0, 1920, 32);
+    let gap = config.systray_network_gap as i32;
     assert_eq!(
         tray_x(mon, 64, 40, None, Some(1600), None, &config),
-        Some(1610)
+        Some(1600 + gap)
     );
     assert_eq!(tray_x(mon, 420, 40, None, Some(1500), None, &config), None);
 
     let offset_monitor = Rect::new(100, 0, 1000, 32);
     assert_eq!(
         tray_x(offset_monitor, 64, 40, None, Some(800), None, &config),
-        Some(910)
+        Some(100 + 800 + gap)
     );
 }
 

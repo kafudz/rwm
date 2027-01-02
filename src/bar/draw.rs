@@ -7,6 +7,8 @@ use crate::util::{clamp_u16, Rect};
 const PILL_INSET_X: u32 = 2;
 const PILL_INSET_Y: u32 = 4;
 const PILL_RADIUS: u32 = 6;
+/// Hover/open highlight corners are a slightly rounded rectangle, not a pill.
+pub(super) const HIGHLIGHT_RADIUS: u32 = 3;
 const SELECTED_ALPHA: u8 = 52;
 const OPEN_ALPHA: u8 = 52;
 const HOVER_ALPHA: u8 = 30;
@@ -216,7 +218,7 @@ impl Bar {
             .theme
             .show_launcher
             .then(|| (0, self.menu_button_width(config)));
-        // Like a macOS menu: the open item and the hovered one get a rounded
+        // The open item and the hovered one get a slightly rounded rectangular
         // highlight behind them.
         let open = popup_overline_span(active_popup, clock_span, launcher_span, status_span);
         for (span, alpha) in [(open, OPEN_ALPHA), (hover, HOVER_ALPHA)] {
@@ -540,18 +542,7 @@ impl DrawState<'_> {
         if free == 0 {
             return;
         }
-        let formatted = self
-            .config
-            .title_format
-            .replace("{title}", self.title)
-            .replace(
-                "{class}",
-                &if self.title_class.is_empty() {
-                    "Window".to_string()
-                } else {
-                    capitalized(self.title_class)
-                },
-            );
+        let formatted = format_window_title(self.config.title_format, self.title, self.title_class);
         let max_w = if self.config.title_max_width == 0 {
             free
         } else {
@@ -766,7 +757,21 @@ impl Bar {
     }
 
     fn highlight(&self, pixels: &mut [u32], width: u32, height: u32, x: i32, w: u32, alpha: u8) {
-        self.pill(pixels, width, height, x, w, 0x00ff_ffff, alpha);
+        let inset_y = self.scaled_px(PILL_INSET_Y).min(height / 4);
+        let inset_x = self.scaled_px(PILL_INSET_X).min(w / 4);
+        blend_round_rect(
+            pixels,
+            (width, height),
+            Rect::new(
+                x.saturating_add(inset_x as i32),
+                inset_y as i32,
+                w - 2 * inset_x,
+                height - 2 * inset_y,
+            ),
+            self.scaled_px(HIGHLIGHT_RADIUS),
+            0x00ff_ffff,
+            alpha,
+        );
     }
 }
 
@@ -815,6 +820,30 @@ fn capitalized(name: &str) -> String {
         .next()
         .map(|c| c.to_uppercase().chain(chars).collect())
         .unwrap_or_default()
+}
+
+/// Brand display name for Veytune, whose toolkit reports `WM_CLASS`/title as
+/// `VeyTune`/`veytune`; the bar shows the project's spelling.
+fn veytune_name(name: &str) -> Option<&'static str> {
+    name.eq_ignore_ascii_case("veytune").then_some("Veytune")
+}
+
+/// Substitute `{title}`/`{class}` for the bar's window-title module. Veytune
+/// titles/classes are normalised so they are recognised and shown as
+/// `Veytune` regardless of toolkit casing. An empty class falls back to
+/// `Window`.
+pub(crate) fn format_window_title(format: &str, title: &str, class: &str) -> String {
+    let title_text = veytune_name(title).unwrap_or(title);
+    let class_text = if class.is_empty() {
+        "Window".to_string()
+    } else if let Some(name) = veytune_name(class) {
+        name.to_string()
+    } else {
+        capitalized(class)
+    };
+    format
+        .replace("{title}", title_text)
+        .replace("{class}", &class_text)
 }
 
 /// Convert one opaque RGB pixel to a premultiplied ARGB pixel at `opacity`.

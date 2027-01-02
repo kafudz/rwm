@@ -47,7 +47,7 @@ physical size when it starts, and publishes it as `Xft.dpi` for applications. To
 choose it yourself, set `Xft.dpi` in `~/.Xresources` or set `RWM_DPI`.
 
 rwm's own bar, popups and notifications do not follow that value: they stay at 96
-DPI (a 32 px bar) on every screen. Set `RWM_DPI` (for example `120`) to enlarge
+DPI (a 34 px bar) on every screen. Set `RWM_DPI` (for example `120`) to enlarge
 them too.
 
 ### Opening folders from a browser
@@ -77,8 +77,8 @@ makepkg's work directory there would be `src/`, the Rust sources.
 ## Runtime dependencies
 
 Required: an X11 server (Xorg or compatible) and system fonts (`fontdb`
-scans them; the bar uses RobotoMono Nerd Font, which the packages install, for
-its text and icons). There is no Xlib/libX11 dependency — the X protocol is
+scans them; the bar uses JetBrainsMono Nerd Font, which the packages install,
+for its text and icons). There is no Xlib/libX11 dependency — the X protocol is
 pure Rust via `x11rb`. Building needs `cargo`/`rustc` plus `clang` and
 the libpam headers for the locker's PAM bindings (see Build below).
 
@@ -134,10 +134,12 @@ short-lived child, so no external menu/dmenu binary is required:
 
 The bar is laid out like the macOS menu bar: menu button, workspaces, layout
 icon and the focused app's name on the left; tray, status icons and the clock
-on the right, with the power button after the clock. The current workspace and the open or hovered item sit on a
-rounded highlight; empty workspaces are dimmed. Text is centred on the height
-of the capital letters. Set `clock_right: false` in `src/config.rs` to centre
-the clock instead, or `show_window_title: false` to hide the app name.
+on the right, with the power button after the clock. The selected workspace
+sits on a rounded highlight, while the open or hovered item uses a slightly
+rounded rectangular highlight with 3 px corners; empty workspaces are dimmed.
+Text is centred on the height of the capital letters. Set `clock_right: false`
+in `src/config.rs` to centre the clock instead, or `show_window_title: false`
+to hide the app name.
 
 ## Notifications
 

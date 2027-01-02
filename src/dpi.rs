@@ -17,7 +17,7 @@ use crate::config::DEFAULT_DPI;
 static DETECTED: OnceLock<f32> = OnceLock::new();
 
 /// The DPI rwm draws its own bar, popups and notifications at: 96, so the bar
-/// is 32 px high with the same text size on every screen. `RWM_DPI` overrides
+/// is 34 px high with the same text size on every screen. `RWM_DPI` overrides
 /// it. The detected value below is only published for applications.
 pub fn ui() -> f32 {
     requested().unwrap_or(DEFAULT_DPI)

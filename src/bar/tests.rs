@@ -280,6 +280,12 @@ fn status_label_geometry_matches_compact_bar_spec() {
     assert_eq!(STATUS_LABEL_GAP, 8);
     assert_eq!(STATUS_LABEL_LEFT_PAD, 2);
     assert_eq!(STATUS_LABEL_RIGHT_PAD, 9);
+    // The visible gap between adjacent status icons (padding on both sides
+    // plus the inter-label gap) is what the systray gaps use by default.
+    assert_eq!(
+        crate::config::STATUS_ICON_GAP,
+        STATUS_LABEL_PAD_X * 2 + STATUS_LABEL_GAP
+    );
 }
 
 #[test]
@@ -588,11 +594,37 @@ fn writes_pixels_msb_first() {
 }
 
 #[test]
+fn veytune_class_and_title_are_recognised_with_brand_spelling() {
+    use super::draw::format_window_title;
+    // egui/Veytune advertises WM_CLASS = ("", "VeyTune") and title "VeyTune".
+    assert_eq!(
+        format_window_title("{class}", "VeyTune", "VeyTune"),
+        "Veytune"
+    );
+    assert_eq!(
+        format_window_title("{title}", "VeyTune", "VeyTune"),
+        "Veytune"
+    );
+    assert_eq!(format_window_title("{class}", "", "veytune"), "Veytune");
+    assert_eq!(
+        format_window_title("{title} {class}", "veytune", "VEYTUNE"),
+        "Veytune Veytune"
+    );
+    // Ordinary windows keep the existing capitalized class and Window fallback.
+    assert_eq!(
+        format_window_title("{class}", "Firefox", "firefox"),
+        "Firefox"
+    );
+    assert_eq!(format_window_title("{class}", "x", ""), "Window");
+    assert_eq!(format_window_title("{title}", "hello", "x"), "hello");
+}
+
+#[test]
 fn title_truncation_ellipsizes_to_fit() {
     use super::draw::truncate_to_width;
     // Widths via a fixed-size parse: use the real font when available,
     // otherwise the helper still must not panic on tiny budgets.
-    if let Ok(font) = FontSet::load("RobotoMono Nerd Font:size=16") {
+    if let Ok(font) = FontSet::load("JetBrainsMono Nerd Font:size=16") {
         let full = font.text_width("hello world");
         let cut = truncate_to_width(&font, "hello world", 40);
         assert!(font.text_width(&cut) <= 40, "{cut:?} too wide");
@@ -714,4 +746,27 @@ fn highlight_leaves_equal_gaps_and_rounds_the_corners() {
     assert_eq!((0..20).rfind(|&y| painted(y)), Some(15));
     assert_eq!(pixels[10 * 20 + 10], 0x00ff_ffff);
     assert!(pixels[4 * 20 + 2] < 0x0040_4040, "corner stays clear");
+}
+
+#[test]
+fn hover_highlight_uses_a_3px_rectangular_corner_radius() {
+    use super::draw::{blend_round_rect, HIGHLIGHT_RADIUS};
+    assert_eq!(HIGHLIGHT_RADIUS, 3);
+    let mut pixels = vec![0u32; 16 * 12];
+    let rect = crate::util::Rect::new(0, 0, 16, 12);
+    blend_round_rect(
+        &mut pixels,
+        (16, 12),
+        rect,
+        HIGHLIGHT_RADIUS,
+        0x00ff_ffff,
+        255,
+    );
+    // The outer corner is clipped, but the next pixel in is already solid:
+    // a rectangular highlight with a small 3 px radius rather than a pill.
+    assert_eq!(pixels[0], 0);
+    assert_eq!(pixels[16 + 1], 0x00ff_ffff);
+    assert_eq!(pixels[3], 0x00ff_ffff);
+    assert_eq!(pixels[11 * 16 + 15], 0);
+    assert_eq!(pixels[10 * 16 + 14], 0x00ff_ffff);
 }

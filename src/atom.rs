@@ -305,19 +305,51 @@ impl Atoms {
             .and_then(|c| c.reply().ok())
             .map(|r| r.value)
             .unwrap_or_default();
-        let mut parts = bytes.split(|&b| b == 0).filter(|p| !p.is_empty());
-        let instance = parts
-            .next()
-            .map(|p| String::from_utf8_lossy(p).into_owned())
-            .unwrap_or_default();
-        let class = parts
-            .next()
-            .map(|p| String::from_utf8_lossy(p).into_owned())
-            .unwrap_or_default();
-        (instance, class)
+        parse_wm_class(&bytes)
     }
+}
+
+/// Split `WM_CLASS` into its two NUL-terminated fields without discarding
+/// empty fields. Toolkits such as egui/Veytune set `("\0VeyTune\0")`, where
+/// filtering empty parts would shift the class into the instance slot and
+/// leave the class empty.
+fn parse_wm_class(bytes: &[u8]) -> (String, String) {
+    let mut parts = bytes.split(|&b| b == 0);
+    let text = |part: Option<&[u8]>| {
+        part.map(|part| String::from_utf8_lossy(part).into_owned())
+            .unwrap_or_default()
+    };
+    let instance = text(parts.next());
+    let class = text(parts.next());
+    (instance, class)
 }
 
 fn intern(conn: &RustConnection, name: &[u8]) -> Result<Atom> {
     Ok(conn.intern_atom(false, name)?.reply()?.atom)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_wm_class;
+
+    #[test]
+    fn wm_class_keeps_an_empty_instance_field() {
+        assert_eq!(
+            parse_wm_class(b"\0VeyTune\0"),
+            (String::new(), "VeyTune".to_string())
+        );
+    }
+
+    #[test]
+    fn wm_class_parses_the_normal_pair_and_short_values() {
+        assert_eq!(
+            parse_wm_class(b"firefox\0Firefox\0"),
+            ("firefox".to_string(), "Firefox".to_string())
+        );
+        assert_eq!(
+            parse_wm_class(b"only-instance\0"),
+            ("only-instance".to_string(), String::new())
+        );
+        assert_eq!(parse_wm_class(b""), (String::new(), String::new()));
+    }
 }

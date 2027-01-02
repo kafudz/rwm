@@ -20,7 +20,10 @@ const fn rgb(r: u8, g: u8, b: u8) -> u32 {
 /// Reference display DPI (1.0x UI scale).
 pub const DEFAULT_DPI: f32 = 96.0;
 /// Reference bar height for the default typography and spacing.
-pub const BASE_BAR_HEIGHT: u32 = 32;
+pub const BASE_BAR_HEIGHT: u32 = 34;
+/// Visible gap between adjacent status icons at 96 DPI: horizontal label
+/// padding on both sides plus the inter-label gap.
+pub const STATUS_ICON_GAP: u32 = 18;
 
 const GRAY1: u32 = rgb(0x1e, 0x1f, 0x22);
 const GRAY2: u32 = rgb(0x44, 0x44, 0x44);
@@ -236,9 +239,9 @@ pub struct Config {
     /// cluster (and before the external status/modules). Takes effect when
     /// neither `systray_after_caps_lock` nor `systray_centered` is active.
     pub systray_before_network: bool,
-    /// Spacing between tray icons and trailing window padding. After-Caps and
-    /// centered-clock modes remove the leading inset so their outer gap reaches
-    /// the first icon directly.
+    /// Spacing between adjacent tray icons. After-Caps and centered-clock
+    /// modes remove the legacy leading inset so the outer gap reaches the
+    /// first icon directly.
     pub systray_spacing: u32,
     /// Outer gap used between Caps Lock and clock, clock and tray, and tray and
     /// the launcher/status controls in dynamic-centre mode. Legacy placements
@@ -585,10 +588,10 @@ pub const DEFAULT_CONFIG: Config = Config {
     dpi: DEFAULT_DPI,
     bar_height: BASE_BAR_HEIGHT,
     status_gap: 7,
-    font: "RobotoMono Nerd Font:size=14",
-    workspace_font: "RobotoMono Nerd Font:size=14",
+    font: "JetBrainsMono Nerd Font:size=14",
+    workspace_font: "JetBrainsMono Nerd Font:size=14",
     workspace_font_size: Some(14.0),
-    layout_font: "RobotoMono Nerd Font:size=14",
+    layout_font: "JetBrainsMono Nerd Font:size=14",
     colors: Colors {
         norm_fg: GRAY4,
         norm_bg: GRAY1,
@@ -639,8 +642,8 @@ pub const DEFAULT_CONFIG: Config = Config {
     dynamic_center_module: true,
     clock_right: true,
     systray_before_network: true,
-    systray_spacing: 12,
-    systray_network_gap: 10,
+    systray_spacing: STATUS_ICON_GAP,
+    systray_network_gap: STATUS_ICON_GAP,
     systray_icon_size: 16,
     systray_pinning_fail_first: true,
     keys: &ALL_KEYS,
@@ -818,13 +821,16 @@ mod tests {
         assert_eq!(DEFAULT_CONFIG.bar_height, BASE_BAR_HEIGHT);
         assert_eq!(DEFAULT_CONFIG.master_factor, 0.50);
         assert_eq!(DEFAULT_CONFIG.refresh_rate, 60);
-        assert_eq!(DEFAULT_CONFIG.font, "RobotoMono Nerd Font:size=14");
+        assert_eq!(DEFAULT_CONFIG.font, "JetBrainsMono Nerd Font:size=14");
         assert_eq!(
             DEFAULT_CONFIG.workspace_font,
-            "RobotoMono Nerd Font:size=14"
+            "JetBrainsMono Nerd Font:size=14"
         );
         assert_eq!(DEFAULT_CONFIG.workspace_font_size, Some(14.0));
-        assert_eq!(DEFAULT_CONFIG.layout_font, "RobotoMono Nerd Font:size=14");
+        assert_eq!(
+            DEFAULT_CONFIG.layout_font,
+            "JetBrainsMono Nerd Font:size=14"
+        );
         assert_eq!(DEFAULT_CONFIG.systray_icon_size, 16);
         const {
             assert!(DEFAULT_CONFIG.systray_after_caps_lock);
@@ -833,8 +839,8 @@ mod tests {
             assert!(DEFAULT_CONFIG.systray_before_network);
         }
         assert!(!DEFAULT_CONFIG.caps_lock_centered_with_clock());
-        assert_eq!(DEFAULT_CONFIG.systray_spacing, 12);
-        assert_eq!(DEFAULT_CONFIG.systray_network_gap, 10);
+        assert_eq!(DEFAULT_CONFIG.systray_spacing, STATUS_ICON_GAP);
+        assert_eq!(DEFAULT_CONFIG.systray_network_gap, STATUS_ICON_GAP);
         assert_eq!(DEFAULT_CONFIG.rules.len(), 1);
         assert!(!DEFAULT_CONFIG.keys.is_empty());
         assert!(!DEFAULT_CONFIG.buttons.is_empty());
@@ -861,9 +867,9 @@ mod tests {
     fn bar_scale_tracks_height_and_handles_auto_height() {
         let mut config = DEFAULT_CONFIG;
         assert_eq!(config.bar_scale(), 1.0);
-        config.bar_height = 16;
+        config.bar_height = 17;
         assert_eq!(config.bar_scale(), 0.5);
-        config.bar_height = 64;
+        config.bar_height = 68;
         assert_eq!(config.bar_scale(), 2.0);
         config.bar_height = 0;
         assert_eq!(config.bar_scale(), 1.0);
