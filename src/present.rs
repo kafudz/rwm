@@ -199,6 +199,18 @@ pub fn note_error(error: &x11rb::x11_utils::X11Error) -> bool {
     true
 }
 
+/// Whether Present has been given up on for the rest of this process.
+#[cfg(test)]
+pub(crate) fn has_failed() -> bool {
+    PRESENT_FAILED.load(Ordering::Relaxed)
+}
+
+/// The failure flag is process-wide, so a test that sets it must clear it.
+#[cfg(test)]
+pub(crate) fn reset_failure() {
+    PRESENT_FAILED.store(false, Ordering::Relaxed);
+}
+
 /// Set once a Present request has been rejected; later frames go straight to
 /// `PutImage` instead of retrying a broken extension.
 static PRESENT_FAILED: AtomicBool = AtomicBool::new(false);

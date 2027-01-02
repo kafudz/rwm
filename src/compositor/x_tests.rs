@@ -1140,6 +1140,7 @@ fn present_complete_does_not_release_a_buffer_until_idle() {
         &conn,
         &Event::PresentIdleNotify(present_proto::IdleNotifyEvent {
             pixmap,
+            serial,
             ..Default::default()
         }),
     );
@@ -1188,6 +1189,7 @@ fn copy_mode_waits_for_idle_before_reusing_persistent_buffer() {
         &conn,
         &Event::PresentIdleNotify(present_proto::IdleNotifyEvent {
             pixmap,
+            serial,
             ..Default::default()
         }),
     );
@@ -1510,4 +1512,98 @@ fn drawing_in_a_full_size_child_ends_the_resize_hold() {
     assert!(!comp.resize_pending());
     comp.shutdown(&conn);
     client.destroy_window(window).unwrap();
+}
+
+fn complete(serial: u32) -> Event {
+    Event::PresentCompleteNotify(present_proto::CompleteNotifyEvent {
+        serial,
+        kind: present_proto::CompleteKind::PIXMAP,
+        mode: present_proto::CompleteMode::COPY,
+        ..Default::default()
+    })
+}
+
+fn idle(pixmap: u32, serial: u32) -> Event {
+    Event::PresentIdleNotify(present_proto::IdleNotifyEvent {
+        pixmap,
+        serial,
+        ..Default::default()
+    })
+}
+
+/// Submit one copy-mode frame. The notifications are then scripted by the
+/// test: the real ones stay unread on the connection.
+fn submit(conn: &RustConnection, comp: &mut Compositor) -> (usize, u32, u32) {
+    let before = comp.serial;
+    comp.add_damage(Area::new(20, 20, 80, 60));
+    comp.present_if_dirty(conn);
+    assert_ne!(comp.serial, before, "no frame submitted");
+    let index = comp.copy_buffer.expect("copy buffer");
+    (index, comp.buffers[index].pixmap, comp.serial)
+}
+
+#[test]
+#[ignore = "needs an X server"]
+fn idle_before_complete_frees_the_buffer_but_keeps_the_frame_pending() {
+    let (conn, mut comp) = fixture();
+    comp.policy = PresentPolicy::DamageCopy;
+    let (index, pixmap, serial) = submit(&conn, &mut comp);
+
+    comp.observe(&conn, &idle(pixmap, serial));
+    assert!(!comp.buffers[index].in_use);
+    assert_eq!(comp.pending_serial, Some(serial));
+    // A second frame still waits for the first one to complete.
+    comp.add_damage(Area::new(60, 60, 30, 30));
+    comp.present_if_dirty(&conn);
+    assert_eq!(comp.serial, serial);
+
+    comp.observe(&conn, &complete(serial));
+    assert!(comp.pending_serial.is_none());
+    comp.present_if_dirty(&conn);
+    assert_ne!(comp.serial, serial, "the held damage was lost");
+    comp.shutdown(&conn);
+}
+
+#[test]
+#[ignore = "needs an X server"]
+fn stale_and_duplicate_completions_leave_the_pending_frame_alone() {
+    let (conn, mut comp) = fixture();
+    comp.policy = PresentPolicy::DamageCopy;
+    let (_, pixmap, first) = submit(&conn, &mut comp);
+    comp.observe(&conn, &complete(first));
+    comp.observe(&conn, &idle(pixmap, first));
+    let (index, _, second) = submit(&conn, &mut comp);
+
+    comp.observe(&conn, &complete(first));
+    comp.observe(&conn, &complete(second.wrapping_add(7)));
+    assert_eq!(comp.pending_serial, Some(second));
+    assert!(comp.buffers[index].in_use);
+
+    comp.observe(&conn, &complete(second));
+    comp.observe(&conn, &complete(second));
+    assert!(comp.pending_serial.is_none());
+    assert!(comp.buffers[index].in_use, "only IdleNotify frees a buffer");
+    comp.shutdown(&conn);
+}
+
+#[test]
+#[ignore = "needs an X server"]
+fn only_the_matching_idle_notify_frees_a_reused_buffer() {
+    let (conn, mut comp) = fixture();
+    comp.policy = PresentPolicy::DamageCopy;
+    let (_, pixmap, first) = submit(&conn, &mut comp);
+    comp.observe(&conn, &complete(first));
+    comp.observe(&conn, &idle(pixmap, first));
+    let (index, reused, second) = submit(&conn, &mut comp);
+    assert_eq!(reused, pixmap, "copy mode keeps one buffer");
+
+    // A late duplicate for the earlier presentation, and one for a pixmap
+    // from a compositor that no longer exists.
+    comp.observe(&conn, &idle(pixmap, first));
+    comp.observe(&conn, &idle(conn.generate_id().unwrap(), second));
+    assert!(comp.buffers[index].in_use, "freed while the server owns it");
+
+    comp.observe(&conn, &idle(pixmap, second));
+    assert!(!comp.buffers[index].in_use);
+    comp.shutdown(&conn);
 }

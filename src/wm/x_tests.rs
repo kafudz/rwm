@@ -212,3 +212,138 @@ fn long_status_text_never_covers_the_fixed_controls() {
         );
     }
 }
+
+/// A real asynchronous error for a Present request on the window manager's
+/// own connection, as its event loop would receive it.
+fn present_error(wm: &Wm, window: u32, update: u32) -> x11rb::x11_utils::X11Error {
+    let root = wm.conn.setup().roots[0].root;
+    let depth = wm.conn.setup().roots[0].root_depth;
+    let pixmap = wm.conn.generate_id().unwrap();
+    wm.conn.create_pixmap(depth, pixmap, root, 1, 1).unwrap();
+    drain(wm);
+    // Sending succeeds: the rejection only arrives later.
+    crate::present::present_pixmap_region(&wm.conn, window, pixmap, 1, update, 0, 0).unwrap();
+    wm.conn.free_pixmap(pixmap).unwrap();
+    next_error(wm)
+}
+
+/// Discard whatever is already queued, so that the next error is the one the
+/// following request causes.
+fn drain(wm: &Wm) {
+    sync(wm);
+    while wm.conn.poll_for_event().unwrap().is_some() {}
+}
+
+fn next_error(wm: &Wm) -> x11rb::x11_utils::X11Error {
+    sync(wm);
+    loop {
+        match wm.conn.poll_for_event().unwrap() {
+            Some(x11rb::protocol::Event::Error(error)) => return error,
+            Some(_) => {}
+            None => panic!("the error was lost"),
+        }
+    }
+}
+
+const MARKER: u32 = 0x00ff_00ff;
+
+/// Paint over the bar, so that a later redraw is visible.
+fn cover_bar(wm: &Wm) {
+    let window = wm.monitors[0].bar_window;
+    let gc = wm.conn.generate_id().unwrap();
+    wm.conn
+        .create_gc(
+            gc,
+            window,
+            &x11rb::protocol::xproto::CreateGCAux::new().foreground(MARKER),
+        )
+        .unwrap();
+    let all = x11rb::protocol::xproto::Rectangle {
+        x: 0,
+        y: 0,
+        width: u16::MAX,
+        height: u16::MAX,
+    };
+    wm.conn.poly_fill_rectangle(window, gc, &[all]).unwrap();
+    wm.conn.free_gc(gc).unwrap();
+    sync(wm);
+}
+
+fn bar_is_covered(wm: &Wm) -> bool {
+    let image = wm
+        .conn
+        .get_image(
+            x11rb::protocol::xproto::ImageFormat::Z_PIXMAP,
+            wm.monitors[0].bar_window,
+            1,
+            1,
+            1,
+            1,
+            u32::MAX,
+        )
+        .unwrap()
+        .reply()
+        .unwrap();
+    let pixel = u32::from_ne_bytes(image.data[..4].try_into().unwrap());
+    pixel & 0x00ff_ffff == MARKER
+}
+
+#[test]
+#[ignore = "needs an X server"]
+fn asynchronous_present_error_moves_the_bar_to_put_image_once() {
+    crate::present::reset_failure();
+    let mut wm = wm();
+    let root = wm.conn.setup().roots[0].root;
+    wm.draw_all_bars();
+    cover_bar(&wm);
+    assert!(bar_is_covered(&wm), "the marker is not readable");
+
+    // An update region that does not exist is rejected by Present itself.
+    let bogus = wm.conn.generate_id().unwrap();
+    let error = present_error(&wm, root, bogus);
+    assert_eq!(error.extension_name.as_deref(), Some("Present"));
+    crate::event::dispatch(&mut wm, x11rb::protocol::Event::Error(error));
+    sync(&wm);
+    assert!(crate::present::has_failed());
+    assert!(!crate::present::available(&wm.conn));
+    assert!(!bar_is_covered(&wm), "the bar was not redrawn");
+
+    // A second rejected frame must not start a redraw storm.
+    cover_bar(&wm);
+    let error = present_error(&wm, root, bogus);
+    crate::event::dispatch(&mut wm, x11rb::protocol::Event::Error(error));
+    sync(&wm);
+    assert!(bar_is_covered(&wm), "redrawn again for a repeated error");
+
+    // Later redraws, including after the bar window changes size, still
+    // reach the screen through PutImage.
+    wm.toggle_bar();
+    wm.toggle_bar();
+    cover_bar(&wm);
+    wm.draw_all_bars();
+    sync(&wm);
+    assert!(!bar_is_covered(&wm), "no drawing after the fallback");
+    crate::present::reset_failure();
+}
+
+#[test]
+#[ignore = "needs an X server"]
+fn unrelated_and_lifetime_errors_keep_present_enabled() {
+    crate::present::reset_failure();
+    let mut wm = wm();
+    let missing = wm.conn.generate_id().unwrap();
+
+    // A core request on a window that is gone.
+    drain(&wm);
+    wm.conn.map_window(missing).unwrap();
+    let error = next_error(&wm);
+    assert_eq!(error.extension_name, None);
+    crate::event::dispatch(&mut wm, x11rb::protocol::Event::Error(error));
+
+    // A Present request whose target was destroyed while it was in flight.
+    let error = present_error(&wm, missing, x11rb::NONE);
+    assert_eq!(error.extension_name.as_deref(), Some("Present"));
+    crate::event::dispatch(&mut wm, x11rb::protocol::Event::Error(error));
+
+    assert!(!crate::present::has_failed());
+}

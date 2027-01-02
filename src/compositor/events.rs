@@ -165,8 +165,11 @@ impl Compositor {
             }
             Event::PresentIdleNotify(e) => {
                 // The protocol's explicit guarantee that the pixmap is free.
+                // The serial must match too: copy mode presents one pixmap
+                // over and over, and a late notification for an earlier
+                // presentation says nothing about the current one.
                 for buffer in &mut self.buffers {
-                    if buffer.pixmap == e.pixmap {
+                    if buffer.pixmap == e.pixmap && buffer.serial == e.serial {
                         buffer.in_use = false;
                     }
                 }

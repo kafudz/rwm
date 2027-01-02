@@ -21,6 +21,7 @@ cleanup() {
     [ -n "$WM" ] && kill "$WM" 2>/dev/null
     [ -n "$XPID" ] && kill "$XPID" 2>/dev/null
     wait 2>/dev/null
+    cp "$DIR/log" "${REAPER_LOG:-/tmp/rwm-reaper.log}" 2>/dev/null
     rm -rf "$DIR"
 }
 trap cleanup EXIT
