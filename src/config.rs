@@ -23,7 +23,7 @@ pub const DEFAULT_DPI: f32 = 96.0;
 pub const BASE_BAR_HEIGHT: u32 = 36;
 /// Visible gap between adjacent status icons at 96 DPI: horizontal label
 /// padding on both sides plus the inter-label gap.
-pub const STATUS_ICON_GAP: u32 = 18;
+pub const STATUS_ICON_GAP: u32 = 25;
 
 const GRAY1: u32 = rgb(0x1e, 0x1f, 0x22);
 const GRAY2: u32 = rgb(0x44, 0x44, 0x44);

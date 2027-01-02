@@ -100,8 +100,9 @@ fn tray_metrics_scale_with_dpi_and_respect_bar_height() {
     assert_eq!(tray_icon_limit(&config), 24);
     assert_eq!(
         tray_spacing(&config),
-        crate::config::STATUS_ICON_GAP * 3 / 2
+        ((crate::config::STATUS_ICON_GAP as f32) * 1.5).round() as u32
     );
+    assert_eq!(tray_spacing(&config), 38);
     config.dpi = 96.0;
     config.bar_height = 16;
     assert_eq!(tray_icon_limit(&config), 8);

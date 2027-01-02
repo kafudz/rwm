@@ -68,7 +68,7 @@ const STATUS_LABEL_PAD_X: u32 = 5;
 /// `50%`); the rendered gap grows to at least one font space.
 const STATUS_ICON_TEXT_GAP: u32 = 2;
 /// Spacing between adjacent textual status controls at 96 DPI.
-const STATUS_LABEL_GAP: u32 = 8;
+const STATUS_LABEL_GAP: u32 = 15;
 /// Small leading inset before the status-label cluster at 96 DPI.
 const STATUS_LABEL_LEFT_PAD: u32 = 2;
 /// Right inset after the final status label (the bar's right padding), at 96 DPI.

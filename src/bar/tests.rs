@@ -277,15 +277,16 @@ fn font_sizes_scale_with_bar_height() {
 #[test]
 fn status_label_geometry_matches_compact_bar_spec() {
     assert_eq!(STATUS_LABEL_PAD_X, 5);
-    assert_eq!(STATUS_LABEL_GAP, 8);
+    assert_eq!(STATUS_LABEL_GAP, 15);
     assert_eq!(STATUS_LABEL_LEFT_PAD, 2);
     assert_eq!(STATUS_LABEL_RIGHT_PAD, 9);
     // The visible gap between adjacent status icons (padding on both sides
-    // plus the inter-label gap) is what the systray gaps use by default.
+    // plus the inter-label gap) is 25 px and what the systray gaps use.
     assert_eq!(
         crate::config::STATUS_ICON_GAP,
         STATUS_LABEL_PAD_X * 2 + STATUS_LABEL_GAP
     );
+    assert_eq!(crate::config::STATUS_ICON_GAP, 25);
 }
 
 #[test]
