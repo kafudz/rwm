@@ -18,7 +18,7 @@ use x11rb::wrapper::ConnectionExt as _;
 
 use super::store::{Note, Urgency, MAX_ACTIONS};
 use crate::bar::write_pixels;
-use crate::clock::{scale_font_px, scale_px};
+use crate::clock::scale_px;
 use crate::config::DEFAULT_CONFIG;
 use crate::font::{Canvas, FontSet, TextPlacement};
 use crate::present;
@@ -151,10 +151,7 @@ impl Cards {
             .ok_or_else(|| anyhow!("X screen {screen_num} missing from connection setup"))?;
         let gc = conn.generate_id()?;
         conn.create_gc(gc, screen.root, &CreateGCAux::new())?;
-        let font = FontSet::load_sized(
-            DEFAULT_CONFIG.font,
-            Some(scale_font_px(FONT_PX, crate::dpi::ui())),
-        )?;
+        let font = FontSet::load_sized(DEFAULT_CONFIG.font, Some(crate::dpi::font_px(FONT_PX)))?;
         Ok(Self {
             area: Rect::new(
                 0,

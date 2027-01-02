@@ -23,6 +23,19 @@ pub fn ui() -> f32 {
     requested().unwrap_or(DEFAULT_DPI)
 }
 
+/// How much larger than normal text is drawn, as picked in the screen popup.
+pub fn text_factor() -> f32 {
+    static FACTOR: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
+    *FACTOR.get_or_init(|| {
+        crate::display::saved_text_scale().map_or(1.0, |percent| percent as f32 / 100.0)
+    })
+}
+
+/// The size of rwm's own text whose normal size is `base` pixels.
+pub fn font_px(base: f32) -> f32 {
+    crate::clock::scale_font_px(base, ui()) * text_factor()
+}
+
 /// `RWM_DPI`, else the scale picked in the screen popup.
 fn requested() -> Option<f32> {
     choose_dpi(
@@ -47,12 +60,19 @@ fn detect_and_publish() -> Option<f32> {
     let root = conn.setup().roots.get(screen)?.root;
     // Only a successful read may be rewritten, or other resources would be lost.
     let resources = read_resources(&conn, root)?;
+    // With a text size picked, work from the monitor rather than the resource
+    // published last time, which already includes it.
+    let text = crate::display::saved_text_scale().map(|percent| percent as f32 / 100.0);
     let requested = requested();
-    let dpi = requested
-        .or_else(|| xft_dpi(&resources))
+    let base = requested
+        .or_else(|| match text {
+            Some(_) => None,
+            None => xft_dpi(&resources),
+        })
         .or_else(|| monitor_dpi(&conn, root))
         .unwrap_or(DEFAULT_DPI);
-    let updated = with_xft_dpi(&resources, dpi, requested.is_some());
+    let dpi = base * text.unwrap_or(1.0);
+    let updated = with_xft_dpi(&resources, dpi, requested.is_some() || text.is_some());
     if updated != resources {
         conn.change_property8(
             PropMode::REPLACE,

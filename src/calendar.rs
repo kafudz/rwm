@@ -421,16 +421,13 @@ fn draw(ctx: CalendarDraw) -> Result<()> {
     let bg = colors.norm_bg & 0x00ff_ffff;
     let dim = mix(bg, colors.norm_fg, 0.55);
     let accent = colors.sel_bg & 0x00ff_ffff;
-    let border = mix(colors.norm_border, accent, 0.6);
     let rule = mix(bg, colors.norm_fg, 0.18);
     let (w, h) = (m.width, m.height);
 
     pixels.clear();
     pixels.resize(w as usize * h as usize, bg);
-    FontSet::fill_rect(Canvas::new(pixels, w, h), 0, 0, w, 1, border);
-    FontSet::fill_rect(Canvas::new(pixels, w, h), 0, h as i32 - 1, w, 1, border);
-    FontSet::fill_rect(Canvas::new(pixels, w, h), 0, 0, 1, h, border);
-    FontSet::fill_rect(Canvas::new(pixels, w, h), w as i32 - 1, 0, 1, h, border);
+    let thickness = crate::clock::scale_px(2, crate::dpi::ui());
+    crate::network::accent_frame(Canvas::new(pixels, w, h), thickness, accent);
 
     // Clock block: current time, with the full date underneath.
     let clock_top = PAD as i32;
@@ -699,10 +696,7 @@ pub fn run(invocation: CalendarInvocation) -> Result<()> {
         .geometry
         .unwrap_or_else(|| Rect::new(0, 0, screen_w, screen_h));
 
-    let font = FontSet::load_sized(
-        DEFAULT_CONFIG.font,
-        Some(crate::clock::scale_font_px(FONT_PX, crate::dpi::ui())),
-    )?;
+    let font = FontSet::load_sized(DEFAULT_CONFIG.font, Some(crate::dpi::font_px(FONT_PX)))?;
     let m = Metrics::new(&font);
     let (x, y) = popup_origin(
         area,

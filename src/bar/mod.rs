@@ -157,12 +157,13 @@ impl Bar {
             crate::config::DEFAULT_DPI
         };
         let bar_scale = config.bar_scale();
+        let text = crate::dpi::text_factor();
         // Every bar font follows the same ratio as the configured bar height.
         let scale = dpi_scale(dpi) * bar_scale;
 
         let font = FontSet::load_with_dpi(
             config.font,
-            Some(scaled_font_size(config.font, None, bar_scale)),
+            Some(text * scaled_font_size(config.font, None, bar_scale)),
             dpi,
             false,
         )?;
@@ -180,11 +181,13 @@ impl Bar {
             } else {
                 Some(FontSet::load_with_dpi(
                     workspace_pattern,
-                    Some(scaled_font_size(
-                        workspace_pattern,
-                        config.workspace_font_size,
-                        bar_scale,
-                    )),
+                    Some(
+                        text * scaled_font_size(
+                            workspace_pattern,
+                            config.workspace_font_size,
+                            bar_scale,
+                        ),
+                    ),
                     dpi,
                     false,
                 )?)
@@ -194,7 +197,7 @@ impl Bar {
         } else {
             Some(FontSet::load_with_dpi(
                 config.layout_font,
-                Some(scaled_font_size(config.layout_font, None, bar_scale)),
+                Some(text * scaled_font_size(config.layout_font, None, bar_scale)),
                 dpi,
                 false,
             )?)
@@ -206,7 +209,7 @@ impl Bar {
             } else {
                 Ok(Some(FontSet::load_with_dpi(
                     pattern,
-                    Some(scaled_font_size(pattern, None, bar_scale)),
+                    Some(text * scaled_font_size(pattern, None, bar_scale)),
                     dpi,
                     false,
                 )?))
@@ -224,6 +227,12 @@ impl Bar {
                 .max(1.0) as u32
         } else {
             font.height + 2
+        };
+        // Larger text must still fit inside the bar.
+        let height = if text > 1.0 {
+            height.max(font.height + 6)
+        } else {
+            height
         };
         let char_width = font.text_width("M").max(1);
 

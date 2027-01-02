@@ -125,6 +125,7 @@ pub fn run(mode: PopupMode, invocation: CalendarInvocation) -> Result<()> {
             screen_on: want_brightness.then(read_screen_on).flatten(),
             scale: (want_brightness && std::env::var_os("RWM_DPI").is_none())
                 .then(|| crate::display::saved_scale().unwrap_or(crate::display::SCALE_MIN)),
+            text: crate::display::saved_text_scale().unwrap_or(100),
         };
         (devices, aps, panel, outputs, bt)
     });
@@ -235,6 +236,7 @@ pub fn run(mode: PopupMode, invocation: CalendarInvocation) -> Result<()> {
             wifi_enabled: None,
             screen_on: None,
             scale: None,
+            text: 100,
         };
         draw(
             PopupSurface {
@@ -270,11 +272,19 @@ pub fn run(mode: PopupMode, invocation: CalendarInvocation) -> Result<()> {
         bt_state.as_ref(),
         None,
     );
-    if mode == PopupMode::Screen {
+    let mut selected: Option<String> = None;
+    let screen_popup = |panel: Panel, selected: Option<&str>| {
         let outputs = crate::display::read_outputs();
-        if let Some(output) = crate::display::output_at(&outputs, (area.x, area.y)) {
-            lines.extend(mode_lines(output));
-        }
+        let index = selected
+            .and_then(|name| outputs.iter().position(|o| o.name == name))
+            .or_else(|| {
+                let name = &crate::display::output_at(&outputs, (area.x, area.y))?.name;
+                outputs.iter().position(|o| &o.name == name)
+            });
+        screen_lines(panel, &outputs, index)
+    };
+    if mode == PopupMode::Screen {
+        lines = screen_popup(panel, None);
     }
     m = Metrics::new(&font, &lines, available_width);
     let (x, y) = popup_origin(
@@ -345,6 +355,7 @@ pub fn run(mode: PopupMode, invocation: CalendarInvocation) -> Result<()> {
             Ok(Some(
                 PopupAction::ToggleWifi(_)
                     | PopupAction::Refresh
+                    | PopupAction::SelectOutput(_)
                     | PopupAction::BluetoothToggle(_)
                     | PopupAction::BluetoothScan
                     | PopupAction::BluetoothDevice(_)
@@ -415,6 +426,7 @@ pub fn run(mode: PopupMode, invocation: CalendarInvocation) -> Result<()> {
                             }
                         }
                     }
+                    PopupAction::SelectOutput(name) => selected = Some(name.clone()),
                     _ => {}
                 }
             }
@@ -429,6 +441,9 @@ pub fn run(mode: PopupMode, invocation: CalendarInvocation) -> Result<()> {
                 bt_state.as_ref(),
                 pending.as_ref(),
             );
+            if mode == PopupMode::Screen {
+                lines = screen_popup(panel, selected.as_deref());
+            }
             m = Metrics::new(&font, &lines, available_width);
             let (x, y) = popup_origin(
                 area,
@@ -527,6 +542,12 @@ pub fn run(mode: PopupMode, invocation: CalendarInvocation) -> Result<()> {
             Ok(()) => request_restart(&conn, screen.root)?,
             Err(err) => report_action_error("UI scale", err.into()),
         },
+        Some(PopupAction::SetTextScale(percent)) => {
+            match crate::display::save_text_scale(percent) {
+                Ok(()) => request_restart(&conn, screen.root)?,
+                Err(err) => report_action_error("Text size", err.into()),
+            }
+        }
         Some(PopupAction::SetMode(output, mode, previous)) => {
             let _ = conn.destroy_window(window);
             let _ = conn.flush();
@@ -552,7 +573,8 @@ pub fn run(mode: PopupMode, invocation: CalendarInvocation) -> Result<()> {
             | PopupAction::BluetoothForget(_)
             | PopupAction::Refresh
             | PopupAction::ToggleWifi(_)
-            | PopupAction::KeepMode,
+            | PopupAction::KeepMode
+            | PopupAction::SelectOutput(_),
         )
         | None => {}
     }
@@ -630,6 +652,7 @@ fn confirm_mode(
         wifi_enabled: None,
         screen_on: None,
         scale: None,
+        text: 100,
     };
     let answer = popup_loop(
         PopupSurface {

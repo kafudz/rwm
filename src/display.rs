@@ -12,7 +12,10 @@ pub const SCALE_MAX: u32 = 200;
 pub const SCALE_STEP: u32 = 25;
 
 /// Most resolutions listed in the popup.
-const MODE_LIMIT: usize = 8;
+const MODE_LIMIT: usize = 6;
+
+/// Text size choices, in percent of the normal size.
+pub const TEXT_SCALES: [u32; 6] = [75, 100, 125, 150, 175, 200];
 
 /// The nearest offered scale to `percent`.
 pub fn snap_scale(percent: u32) -> u32 {
@@ -56,6 +59,36 @@ pub fn save_scale(percent: u32) -> std::io::Result<()> {
     save("ui-scale", &format!("{}\n", snap_scale(percent)))
 }
 
+/// The text size picked in the screen popup.
+pub fn saved_text_scale() -> Option<u32> {
+    let percent = load("text-scale")?.trim().parse().ok()?;
+    TEXT_SCALES.contains(&percent).then_some(percent)
+}
+
+pub fn save_text_scale(percent: u32) -> std::io::Result<()> {
+    save("text-scale", &format!("{percent}\n"))
+}
+
+/// A button-sized name for a resolution: `4K`, `1080p`, or the size itself.
+pub fn short_mode(mode: &str) -> String {
+    let size = mode.trim_end_matches('i').split_once('x');
+    let Some((w, h)) =
+        size.and_then(|(w, h)| Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?)))
+    else {
+        return mode.to_owned();
+    };
+    match (w, h) {
+        (6016, 3384) => "6K".to_owned(),
+        (5120, 2880) => "5K".to_owned(),
+        (3840, 2160) => "4K".to_owned(),
+        // Widescreen sizes are known by their height.
+        _ if (u64::from(w) * 9).abs_diff(u64::from(h) * 16) < u64::from(h) / 4 => {
+            format!("{h}p")
+        }
+        _ => format!("{w}\u{d7}{h}"),
+    }
+}
+
 /// A connected monitor and the resolutions it reports.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Output {
@@ -63,6 +96,7 @@ pub struct Output {
     pub primary: bool,
     /// Position on the X screen; `None` while the output is switched off.
     pub origin: Option<(i32, i32)>,
+    pub size: Option<(u32, u32)>,
     pub current: Option<String>,
     pub modes: Vec<String>,
 }
@@ -81,7 +115,14 @@ pub fn parse_outputs(text: &str) -> Vec<Output> {
                 outputs.push(Output {
                     name: name.to_owned(),
                     primary: rest.first() == Some(&"primary"),
-                    origin: rest.iter().find_map(|word| parse_origin(word)),
+                    origin: rest
+                        .iter()
+                        .find_map(|word| parse_geometry(word))
+                        .map(|g| g.0),
+                    size: rest
+                        .iter()
+                        .find_map(|word| parse_geometry(word))
+                        .map(|g| g.1),
                     current: None,
                     modes: Vec::new(),
                 });
@@ -116,14 +157,15 @@ fn is_mode(word: &str) -> bool {
         .is_some_and(|(w, h)| w.parse::<u16>().is_ok() && h.parse::<u16>().is_ok())
 }
 
-/// The offset in a geometry such as `1920x1080+1920+0`.
-fn parse_origin(word: &str) -> Option<(i32, i32)> {
+/// Offset and size from a geometry such as `1920x1080+1920+0`.
+fn parse_geometry(word: &str) -> Option<((i32, i32), (u32, u32))> {
     let (size, offset) = word.split_once('+')?;
-    if !is_mode(size) {
-        return None;
-    }
+    let (w, h) = size.split_once('x')?;
     let (x, y) = offset.split_once('+')?;
-    Some((x.parse().ok()?, y.parse().ok()?))
+    Some((
+        (x.parse().ok()?, y.parse().ok()?),
+        (w.parse().ok()?, h.parse().ok()?),
+    ))
 }
 
 /// The output showing the monitor at `origin`, else the primary one.
@@ -241,12 +283,22 @@ HDMI-1 connected 1280x1024+1920+0 (normal) 376mm x 301mm
             name: "a".into(),
             primary: true,
             origin: None,
+            size: None,
             current: Some("640x480".into()),
             modes: (0..12).map(|i| format!("{}x100", 2000 - i)).collect(),
         };
         let offered = output.offered_modes();
         assert_eq!(offered.len(), MODE_LIMIT);
         assert_eq!(offered.last(), Some(&"640x480"));
+    }
+
+    #[test]
+    fn modes_get_short_names() {
+        assert_eq!(short_mode("3840x2160"), "4K");
+        assert_eq!(short_mode("1920x1080"), "1080p");
+        assert_eq!(short_mode("1366x768"), "768p");
+        assert_eq!(short_mode("1024x768"), "1024\u{d7}768");
+        assert_eq!(short_mode("odd"), "odd");
     }
 
     #[test]

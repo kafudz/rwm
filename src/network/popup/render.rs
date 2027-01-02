@@ -19,14 +19,12 @@ pub(super) struct RowSpan {
 pub(super) fn is_section_start(kind: Kind) -> bool {
     matches!(
         kind,
-        Kind::Header
+        Kind::Label
+            | Kind::Header
             | Kind::WifiHeader
             | Kind::VolumeHeader
             | Kind::MicrophoneHeader
             | Kind::BatteryHeader
-            | Kind::BrightnessHeader
-            | Kind::ScreenTime
-            | Kind::ScaleHeader
             | Kind::OutputHeader
             | Kind::BluetoothHeader
             | Kind::PowerHeader
@@ -39,7 +37,7 @@ pub(super) fn is_track(kind: Kind) -> bool {
         Kind::VolumeSlider
             | Kind::MicrophoneSlider
             | Kind::BrightnessSlider
-            | Kind::ScaleSlider
+            | Kind::TextSlider
             | Kind::BatteryBar
     )
 }
@@ -47,7 +45,7 @@ pub(super) fn is_track(kind: Kind) -> bool {
 pub(super) fn track_center(kind: Kind, row_mid: i32) -> i32 {
     if matches!(
         kind,
-        Kind::VolumeSlider | Kind::MicrophoneSlider | Kind::BrightnessSlider | Kind::ScaleSlider
+        Kind::VolumeSlider | Kind::MicrophoneSlider | Kind::BrightnessSlider | Kind::TextSlider
     ) {
         row_mid.saturating_sub(SLIDER_VERTICAL_OFFSET)
     } else {
@@ -71,12 +69,33 @@ impl Metrics {
         let mut y = pad_y;
         for (i, l) in lines.iter().enumerate() {
             if i > 0 && is_section_start(l.kind) {
-                y = y.saturating_add(section_gap);
+                y = y.saturating_add(if l.kind == Kind::Label {
+                    section_gap * 2
+                } else {
+                    section_gap
+                });
             }
             let height = if is_track(l.kind) {
                 base.saturating_add(track_extra)
             } else if matches!(l.kind, Kind::Action | Kind::BluetoothScan) {
                 base.saturating_add(action_extra)
+            } else if matches!(
+                l.kind,
+                Kind::Active
+                    | Kind::WifiAccessPoint
+                    | Kind::Output
+                    | Kind::OutputActive
+                    | Kind::BtDevice
+                    | Kind::BtDeviceActive
+                    | Kind::BtDeviceLowBattery
+            ) {
+                base.saturating_add(action_extra.max(ui_px(8)))
+            } else if l.kind == Kind::Chips {
+                font.height + ui_px(CHIP_PAD) * 2
+            } else if l.kind == Kind::ScreenHeader {
+                font.height * 2 + ui_px(CHIP_PAD) * 2
+            } else if l.kind == Kind::Layout {
+                ui_px(LAYOUT_HEIGHT)
             } else if l.kind == Kind::PowerButtons {
                 (font.height + pbtn_h_extra) * POWER_BUTTON_ROWS
                     + pbtn_gap * (POWER_BUTTON_ROWS - 1)
@@ -92,8 +111,13 @@ impl Metrics {
         } else {
             y + pad_y
         };
-        let min_w = ui_px(MIN_WIDTH);
-        let max_w = ui_px(MAX_WIDTH).max(min_w);
+        let min_w = if lines.iter().any(|l| l.kind == Kind::ScreenHeader) {
+            ui_px(SCREEN_MIN_WIDTH)
+        } else {
+            ui_px(MIN_WIDTH)
+        };
+        let text = crate::dpi::text_factor().max(1.0);
+        let max_w = ((ui_px(MAX_WIDTH) as f32 * text) as u32).max(min_w);
         let width = Self::content_width(font, lines)
             .clamp(min_w, max_w)
             .min(available_width.max(1));
@@ -107,10 +131,22 @@ impl Metrics {
     pub(super) fn content_width(font: &FontSet, lines: &[Line]) -> u32 {
         let pad = ui_px(PAD);
         let track_inset = ui_px(TRACK_INSET);
-        let icon_col = ui_px(ICON_COL);
+        let icon_col = icon_column();
         let detail_gap = ui_px(DETAIL_GAP);
         let track_min_w = ui_px(TRACK_MIN_WIDTH);
 
+        let grid_width = lines.iter().fold(0u32, |widest, l| {
+            let cell = l
+                .chips
+                .iter()
+                .fold(0u32, |cell, chip| cell.max(font.text_width(&chip.label)));
+            if l.kind != Kind::Chips || cell == 0 {
+                return widest;
+            }
+            let cell = cell + ui_px(CHIP_PAD) * 2;
+            widest.max(cell * l.columns + ui_px(CHIP_GAP) * (l.columns - 1) + pad * 2)
+        });
+        let track_min_w = track_min_w.max(grid_width);
         let row_width = lines.iter().fold(0u32, |widest, l| {
             let text_x = if matches!(l.kind, Kind::BatteryEstimate | Kind::BatteryInfo) {
                 pad.saturating_add(track_inset)
@@ -168,6 +204,109 @@ impl Metrics {
     }
 }
 
+/// The icon column widens with larger text, so icons do not touch labels.
+fn icon_column() -> u32 {
+    (ui_px(ICON_COL) as f32 * crate::dpi::text_factor().max(1.0)).round() as u32
+}
+
+const TEXT_LAST_STOP: u32 = crate::display::TEXT_SCALES.len() as u32 - 1;
+
+/// Position of a text size on its slider.
+fn text_stop(percent: u32) -> u32 {
+    crate::display::TEXT_SCALES
+        .iter()
+        .position(|&s| s == percent)
+        .unwrap_or(1) as u32
+}
+
+fn draw_label(canvas: Canvas, font: &FontSet, (x, y): (i32, i32), text: &str, color: u32) {
+    let width = font.text_width(text);
+    font.draw_text_at(
+        canvas,
+        TextPlacement {
+            x,
+            y,
+            width: width + 2,
+            lpad: 0,
+        },
+        text,
+        color,
+    );
+}
+
+/// A filled disc with a soft edge.
+fn fill_circle(canvas: Canvas, (cx, cy): (i32, i32), radius: u32, color: u32) {
+    let Canvas { buf, w, h } = canvas;
+    let r = radius as i32;
+    for y in (cy - r).max(0)..(cy + r + 1).min(h as i32) {
+        for x in (cx - r).max(0)..(cx + r + 1).min(w as i32) {
+            let distance = f64::from(x - cx).hypot(f64::from(y - cy));
+            let cover = (f64::from(r) + 0.5 - distance).clamp(0.0, 1.0);
+            let pixel = &mut buf[(y as u32 * w + x as u32) as usize];
+            *pixel = mix(*pixel, color, cover as f32);
+        }
+    }
+}
+
+/// Where button `index` of `line`, drawn as row `row`, is.
+pub(super) fn chip_rect(m: &Metrics, row: usize, line: &Line, index: usize) -> Option<Rect> {
+    let span = m.rows.get(row)?;
+    let pad = ui_px(PAD);
+    let gap = ui_px(CHIP_GAP);
+    let index = index as u32;
+    match line.kind {
+        // Square buttons at the right of the header.
+        Kind::ScreenHeader => {
+            let side = span.height.saturating_sub(gap * 2);
+            let after = (line.chips.len() as u32).saturating_sub(index);
+            Some(Rect::new(
+                m.width.saturating_sub(pad + after * (side + gap) - gap) as i32,
+                (span.top + gap) as i32,
+                side,
+                side,
+            ))
+        }
+        // The desktop, shrunk to fit and centred.
+        Kind::Layout => {
+            let areas = || line.chips.iter().filter_map(|c| c.area);
+            let left = areas().map(|a| a.0).min()?;
+            let top = areas().map(|a| a.1).min()?;
+            let right = areas().map(|a| a.0 + a.2 as i32).max()?;
+            let bottom = areas().map(|a| a.1 + a.3 as i32).max()?;
+            let (all_w, all_h) = ((right - left).max(1) as f32, (bottom - top).max(1) as f32);
+            let room_w = m.width.saturating_sub(pad * 2) as f32;
+            let scale = (room_w * 0.8 / all_w).min(span.height as f32 / all_h);
+            let (x, y, w, h) = line.chips.get(index as usize)?.area?;
+            let x0 = pad as f32 + (room_w - all_w * scale) / 2.0;
+            let y0 = span.top as f32 + (span.height as f32 - all_h * scale) / 2.0;
+            Some(Rect::new(
+                (x0 + (x - left) as f32 * scale) as i32 + 1,
+                (y0 + (y - top) as f32 * scale) as i32 + 1,
+                ((w as f32 * scale) as u32).saturating_sub(2),
+                ((h as f32 * scale) as u32).saturating_sub(2),
+            ))
+        }
+        _ => {
+            let columns = line.columns.max(1);
+            let width = m.width.saturating_sub(pad * 2 + gap * (columns - 1)) / columns;
+            Some(Rect::new(
+                (pad + index * (width + gap)) as i32,
+                (span.top + gap / 2) as i32,
+                width,
+                span.height.saturating_sub(gap),
+            ))
+        }
+    }
+}
+
+/// The button of row `row` under the pointer.
+pub(super) fn chip_at(m: &Metrics, row: usize, line: &Line, x: i32, y: i32) -> Option<usize> {
+    (0..line.chips.len()).find(|&index| {
+        chip_rect(m, row, line, index)
+            .is_some_and(|r| x >= r.x && x < r.x + r.w as i32 && y >= r.y && y < r.y + r.h as i32)
+    })
+}
+
 pub(super) fn track_bounds(m: &Metrics) -> (i32, i32) {
     let pad = ui_px(PAD);
     let track_inset = ui_px(TRACK_INSET);
@@ -182,7 +321,7 @@ pub(super) fn current_percent(panel: &Panel, target: Target) -> Option<u32> {
         Target::Volume => panel.vol.map(|v| v.percent),
         Target::Microphone => panel.mic.map(|v| v.percent),
         Target::Brightness => panel.bright,
-        Target::Scale => panel.scale.map(|s| s - crate::display::SCALE_MIN),
+        Target::Text => Some(text_stop(panel.text) * 100 / TEXT_LAST_STOP),
     }
 }
 
@@ -213,10 +352,9 @@ pub(super) fn apply_target(panel: &mut Panel, target: Target, percent: u32) {
             }
         }
         // Applied when the slider is let go: it restarts the window manager.
-        Target::Scale => {
-            if let Some(scale) = panel.scale.as_mut() {
-                *scale = crate::display::snap_scale(crate::display::SCALE_MIN + percent.min(100));
-            }
+        Target::Text => {
+            let stop = (percent.min(100) * TEXT_LAST_STOP + 50) / 100;
+            panel.text = crate::display::TEXT_SCALES[stop as usize];
         }
         Target::Brightness => {
             if let Some(b) = panel.bright.as_mut() {
@@ -368,6 +506,34 @@ pub(crate) fn draw_bordered_box(
     round_corners(Canvas::new(pixels, w, h), Rect::new(x, y, bw, bh), outside);
 }
 
+/// The outline every popup has.
+pub(crate) fn accent_frame(canvas: Canvas, thickness: u32, color: u32) {
+    let Canvas { buf, w, h } = canvas;
+    let t = thickness.max(1);
+    for (x, y, bw, bh) in [
+        (0, 0, w, t),
+        (0, h.saturating_sub(t) as i32, w, t),
+        (0, 0, t, h),
+        (w.saturating_sub(t) as i32, 0, t, h),
+    ] {
+        FontSet::fill_rect(Canvas::new(buf, w, h), x, y, bw, bh, color);
+    }
+}
+
+/// A square box with an outline.
+fn outlined_box(canvas: Canvas, rect: Rect, thickness: u32, face: u32, edge: u32) {
+    let Canvas { buf, w, h } = canvas;
+    FontSet::fill_rect(Canvas::new(buf, w, h), rect.x, rect.y, rect.w, rect.h, edge);
+    FontSet::fill_rect(
+        Canvas::new(buf, w, h),
+        rect.x + thickness as i32,
+        rect.y + thickness as i32,
+        rect.w.saturating_sub(thickness * 2),
+        rect.h.saturating_sub(thickness * 2),
+        face,
+    );
+}
+
 pub(super) fn draw(
     surface: PopupSurface,
     window: Window,
@@ -384,7 +550,7 @@ pub(super) fn draw(
     } = surface;
     let pad = ui_px(PAD);
     let section_gap = ui_px(SECTION_GAP);
-    let icon_col = ui_px(ICON_COL);
+    let icon_col = icon_column();
     let detail_gap = ui_px(DETAIL_GAP);
     let switch_w = ui_px(SWITCH_W);
     let switch_h = ui_px(SWITCH_H);
@@ -395,9 +561,8 @@ pub(super) fn draw(
     let bg = colors.norm_bg & 0x00ff_ffff;
     let dim = mix(bg, colors.norm_fg, 0.55);
     let accent = colors.sel_bg & 0x00ff_ffff;
-    let border = mix(colors.norm_border, accent, 0.6);
     let rule = mix(bg, colors.norm_fg, 0.18);
-    let action_bg = mix(bg, colors.norm_fg, 0.09);
+    let selected_bg = mix(bg, colors.norm_fg, 0.17);
     let empty = mix(bg, colors.norm_fg, 0.22);
     let bright_fill = mix(accent, colors.sel_fg, 0.5);
     // Outline of the buttons and switches, so they read as controls.
@@ -406,24 +571,7 @@ pub(super) fn draw(
     let (w, h) = (m.width, m.height);
 
     let mut pixels = vec![bg; w as usize * h as usize];
-    FontSet::fill_rect(Canvas::new(&mut pixels, w, h), 0, 0, w, 1, border);
-    FontSet::fill_rect(
-        Canvas::new(&mut pixels, w, h),
-        0,
-        h as i32 - 1,
-        w,
-        1,
-        border,
-    );
-    FontSet::fill_rect(Canvas::new(&mut pixels, w, h), 0, 0, 1, h, border);
-    FontSet::fill_rect(
-        Canvas::new(&mut pixels, w, h),
-        w as i32 - 1,
-        0,
-        1,
-        h,
-        border,
-    );
+    accent_frame(Canvas::new(&mut pixels, w, h), edge_px * 2, accent);
 
     let text_x = (pad + icon_col) as i32;
     let right_edge = (w - pad) as i32;
@@ -442,12 +590,8 @@ pub(super) fn draw(
             | Kind::VolumeHeader
             | Kind::MicrophoneHeader
             | Kind::BatteryHeader
-            | Kind::BrightnessHeader
-            | Kind::ScreenTime
-            | Kind::ScaleHeader
             | Kind::OutputHeader
             | Kind::OutputActive
-            | Kind::ModeActive
             | Kind::KeepMode
             | Kind::BluetoothHeader
             | Kind::BtDeviceActive
@@ -469,61 +613,187 @@ pub(super) fn draw(
             );
         }
 
-        let track = match l.kind {
-            Kind::VolumeSlider => {
-                let v = panel.vol.unwrap_or(Volume {
-                    percent: 0,
-                    muted: false,
-                });
-                let fill = if v.muted { dim } else { bright_fill };
-                Some((v.percent, fill, true))
-            }
-            Kind::MicrophoneSlider => {
-                let v = panel.mic.unwrap_or(Volume {
-                    percent: 0,
-                    muted: false,
-                });
-                let fill = if v.muted { dim } else { bright_fill };
-                Some((v.percent, fill, true))
-            }
-            Kind::BrightnessSlider => Some((panel.bright.unwrap_or(0), bright_fill, true)),
-            Kind::ScaleSlider => {
-                current_percent(&panel, Target::Scale).map(|percent| (percent, bright_fill, true))
-            }
-            Kind::BatteryBar => {
-                let b = panel.battery.unwrap_or(Battery {
-                    percent: 0,
-                    charging: false,
-                    state: "",
-                    time_to_empty: None,
-                    time_to_full: None,
-                    full_uwh: None,
-                    design_uwh: None,
-                    cycles: None,
-                });
-                let fill = if b.charging {
-                    0x0050_b070
-                } else if b.percent <= 15 {
-                    0x00d0_5050
-                } else {
-                    bright_fill
-                };
-                Some((b.percent, fill, false))
-            }
-            _ => None,
-        };
-        if let Some((percent, fill, knob)) = track {
-            let knob = knob.then_some(colors.sel_fg);
-            let track_mid = track_center(l.kind, mid);
+        if l.kind == Kind::BatteryBar {
+            let battery = panel
+                .battery
+                .map_or((0, false), |b| (b.percent, b.charging));
+            let fill = match battery {
+                (_, true) => 0x0050_b070,
+                (0..=15, false) => 0x00d0_5050,
+                _ => colors.norm_fg,
+            };
             draw_track(
                 Canvas::new(&mut pixels, w, h),
                 bounds,
-                track_mid,
-                percent,
+                mid,
+                battery.0,
                 fill,
                 empty,
-                knob,
+                None,
             );
+            continue;
+        }
+
+        if matches!(
+            l.kind,
+            Kind::VolumeSlider | Kind::MicrophoneSlider | Kind::BrightnessSlider | Kind::TextSlider
+        ) {
+            let track_mid = track_center(l.kind, mid);
+            let (x0, x1) = bounds;
+            let len = (x1 - x0).max(1) as u32;
+            let thickness = ui_px(TRACK_THICKNESS) + ui_px(1);
+            let ty = track_mid - (thickness / 2) as i32;
+            let mut muted = false;
+            let (percent, segments) = match l.kind {
+                Kind::TextSlider => (text_stop(panel.text) * 100 / TEXT_LAST_STOP, TEXT_LAST_STOP),
+                Kind::BrightnessSlider => (panel.bright.unwrap_or(0).min(100), 1),
+                _ => {
+                    let volume = if l.kind == Kind::VolumeSlider {
+                        panel.vol
+                    } else {
+                        panel.mic
+                    };
+                    muted = volume.is_some_and(|v| v.muted);
+                    (volume.map_or(0, |v| v.percent.min(100)), 1)
+                }
+            };
+            let fill = if muted { dim } else { colors.norm_fg };
+            let knob_x = x0 + (len * percent / 100) as i32;
+            let gap = if segments > 1 { ui_px(4) } else { 0 };
+            for part in 0..segments {
+                let start = x0 + (len * part / segments) as i32;
+                let end = x0 + (len * (part + 1) / segments) as i32;
+                let width = ((end - start) as u32).saturating_sub(gap);
+                let filled = (knob_x - start).clamp(0, width as i32) as u32;
+                for (width, color) in [(width, empty), (filled, fill)] {
+                    FontSet::fill_rect(
+                        Canvas::new(&mut pixels, w, h),
+                        start,
+                        ty,
+                        width,
+                        thickness,
+                        color,
+                    );
+                }
+            }
+            fill_circle(
+                Canvas::new(&mut pixels, w, h),
+                (knob_x, track_mid),
+                ui_px(KNOB_RADIUS),
+                if muted { dim } else { colors.sel_fg },
+            );
+            continue;
+        }
+
+        if l.kind == Kind::Label {
+            let y = top + (row_h.saturating_sub(font.height) / 2) as i32;
+            let mut value = Cow::Borrowed(l.detail.as_str());
+            if l.id == "brightness" {
+                value = panel
+                    .bright
+                    .map(brightness_detail)
+                    .unwrap_or_default()
+                    .into();
+            } else if l.id == "text" {
+                let px = (TEXT_BASE_PX * panel.text + 50) / 100;
+                value = format!("{px}px").into();
+            }
+            let value_x = right_edge - font.text_width(&value) as i32;
+            for (x, text) in [(pad as i32, l.text.as_str()), (value_x, &*value)] {
+                draw_label(Canvas::new(&mut pixels, w, h), font, (x, y), text, dim);
+            }
+            continue;
+        }
+
+        if l.kind == Kind::ScreenHeader {
+            let icon = popup_icon_sz * 2;
+            if let Some(glyph) = l.icon.chars().next() {
+                font.draw_icon_fitted(
+                    Canvas::new(&mut pixels, w, h),
+                    Rect::new(pad as i32, mid - (icon / 2) as i32, icon, icon),
+                    glyph,
+                    colors.sel_fg,
+                );
+            }
+            let x = (pad + icon + pad) as i32;
+            let title_y = if l.detail.is_empty() {
+                mid - (font.height / 2) as i32
+            } else {
+                mid - font.height as i32
+            };
+            draw_label(
+                Canvas::new(&mut pixels, w, h),
+                font,
+                (x, title_y),
+                &l.text,
+                colors.sel_fg,
+            );
+            draw_label(
+                Canvas::new(&mut pixels, w, h),
+                font,
+                (x, mid + 2),
+                &l.detail,
+                dim,
+            );
+        }
+
+        if matches!(l.kind, Kind::ScreenHeader | Kind::Chips | Kind::Layout) {
+            for (index, chip) in l.chips.iter().enumerate() {
+                let Some(rect) = chip_rect(m, i, l, index) else {
+                    continue;
+                };
+                let face = if chip.active { selected_bg } else { bg };
+                // The header switcher has no outline, only a filled choice.
+                let (edge, thick) = match l.kind {
+                    Kind::ScreenHeader => (face, edge_px),
+                    Kind::Layout if chip.active => (accent, edge_px * 2),
+                    _ => (control_edge, edge_px),
+                };
+                FontSet::fill_rect(
+                    Canvas::new(&mut pixels, w, h),
+                    rect.x,
+                    rect.y,
+                    rect.w,
+                    rect.h,
+                    edge,
+                );
+                FontSet::fill_rect(
+                    Canvas::new(&mut pixels, w, h),
+                    rect.x + thick as i32,
+                    rect.y + thick as i32,
+                    rect.w.saturating_sub(thick * 2),
+                    rect.h.saturating_sub(thick * 2),
+                    face,
+                );
+                let fg = if chip.active {
+                    colors.sel_fg
+                } else {
+                    colors.norm_fg
+                };
+                if l.kind == Kind::ScreenHeader {
+                    if let Some(glyph) = chip.label.chars().next() {
+                        let size = popup_icon_sz;
+                        font.draw_icon_fitted(
+                            Canvas::new(&mut pixels, w, h),
+                            Rect::new(
+                                rect.x + (rect.w.saturating_sub(size) / 2) as i32,
+                                rect.y + (rect.h.saturating_sub(size) / 2) as i32,
+                                size,
+                                size,
+                            ),
+                            glyph,
+                            fg,
+                        );
+                    }
+                    continue;
+                }
+                let width = font.text_width(&chip.label).min(rect.w);
+                let at = (
+                    rect.x + ((rect.w - width) / 2) as i32,
+                    rect.y + (rect.h.saturating_sub(font.height) / 2) as i32,
+                );
+                draw_label(Canvas::new(&mut pixels, w, h), font, at, &chip.label, fg);
+            }
             continue;
         }
 
@@ -534,19 +804,14 @@ pub(super) fn draw(
                     continue;
                 };
                 let active = pending_power == Some(*action);
-                let button_bg = if active {
-                    mix(bg, DANGER, 0.45)
-                } else {
-                    action_bg
-                };
+                let button_bg = if active { mix(bg, DANGER, 0.45) } else { bg };
                 let button_edge = if active { DANGER } else { control_edge };
-                draw_bordered_box(
+                outlined_box(
                     Canvas::new(&mut pixels, w, h),
                     Rect::new(bx, by, bw, bh),
                     edge_px,
                     button_bg,
                     button_edge,
-                    bg,
                 );
                 let fg = if active { 0x00ff_ffff } else { colors.sel_fg };
                 let label = if active { "Confirm?" } else { action.label() };
@@ -581,41 +846,56 @@ pub(super) fn draw(
             continue;
         }
 
-        if matches!(
+        let chosen = matches!(
             l.kind,
             Kind::Active | Kind::OutputActive | Kind::BtDeviceActive
-        ) {
-            let row_w = w - 2 * (pad / 2);
-            let rh = row_h.saturating_sub(2);
-            let rx = (pad / 2) as i32;
-            FontSet::fill_rect(Canvas::new(&mut pixels, w, h), rx, top, row_w, rh, accent);
-            round_corners(
+        );
+        if chosen
+            || matches!(
+                l.kind,
+                Kind::Action
+                    | Kind::BluetoothScan
+                    | Kind::WifiAccessPoint
+                    | Kind::Output
+                    | Kind::BtDevice
+                    | Kind::BtDeviceLowBattery
+            )
+        {
+            let inset = pad / 2;
+            let face = if chosen { selected_bg } else { bg };
+            outlined_box(
                 Canvas::new(&mut pixels, w, h),
-                Rect::new(rx, top, row_w, rh),
-                bg,
-            );
-        } else if matches!(
-            l.kind,
-            Kind::Action
-                | Kind::BluetoothScan
-                | Kind::WifiAccessPoint
-                | Kind::Output
-                | Kind::BtDevice
-                | Kind::BtDeviceLowBattery
-        ) {
-            let row_w = w - 2 * (pad / 2);
-            let rh = row_h.saturating_sub(6);
-            let rx = (pad / 2) as i32;
-            let ry = top + 3;
-            FontSet::fill_rect(Canvas::new(&mut pixels, w, h), rx, ry, row_w, rh, action_bg);
-            round_corners(
-                Canvas::new(&mut pixels, w, h),
-                Rect::new(rx, ry, row_w, rh),
-                bg,
+                Rect::new(
+                    inset as i32,
+                    top + 2,
+                    w - 2 * inset,
+                    row_h.saturating_sub(4),
+                ),
+                edge_px,
+                face,
+                control_edge,
             );
         }
         let y = top + (row_h.saturating_sub(font.height) / 2) as i32 - 1;
-        let icon = live_icon(l, &panel);
+        // Section titles are small capitals; only the ones that mute on a
+        // click keep their icon.
+        let title = matches!(
+            l.kind,
+            Kind::Header
+                | Kind::WifiHeader
+                | Kind::PowerHeader
+                | Kind::VolumeHeader
+                | Kind::MicrophoneHeader
+                | Kind::BatteryHeader
+                | Kind::OutputHeader
+                | Kind::BluetoothHeader
+        );
+        let fg = if title { dim } else { fg };
+        let icon = if title && !matches!(l.kind, Kind::VolumeHeader | Kind::MicrophoneHeader) {
+            Cow::Borrowed("")
+        } else {
+            Cow::Borrowed(live_icon(l, &panel))
+        };
         if let Some(glyph) = icon.chars().next() {
             let icon_y = top + (row_h.saturating_sub(popup_icon_sz) / 2) as i32;
             font.draw_icon_fitted(
@@ -632,7 +912,11 @@ pub(super) fn draw(
         } else {
             text_x
         };
-        let text = live_text(l, &panel);
+        let text = if title {
+            Cow::Owned(live_text(l, &panel).to_uppercase())
+        } else {
+            live_text(l, &panel)
+        };
         let is_switch = l.kind == Kind::BluetoothHeader
             || (l.kind == Kind::WifiHeader && panel.wifi_enabled.is_some());
         let detail = if is_switch {
@@ -700,14 +984,7 @@ pub(super) fn draw(
         );
         if !detail.is_empty() {
             let dw = font.text_width(&detail);
-            let detail_fg = if matches!(
-                l.kind,
-                Kind::Active | Kind::OutputActive | Kind::BtDeviceActive
-            ) {
-                mix(accent, colors.sel_fg, 0.75)
-            } else {
-                dim
-            };
+            let detail_fg = if chosen { colors.sel_fg } else { dim };
             font.draw_text_at(
                 Canvas::new(&mut pixels, w, h),
                 TextPlacement {
@@ -820,30 +1097,12 @@ pub(super) fn draw_prompt(
     let bg = colors.norm_bg & 0x00ff_ffff;
     let dim = mix(bg, colors.norm_fg, 0.55);
     let accent = colors.sel_bg & 0x00ff_ffff;
-    let border = mix(colors.norm_border, accent, 0.6);
     let action_bg = mix(bg, colors.norm_fg, 0.09);
     let field_bg = mix(bg, 0x0000_0000, 0.35);
     let (w, h) = (layout.width, layout.height);
 
     let mut pixels = vec![bg; w as usize * h as usize];
-    FontSet::fill_rect(Canvas::new(&mut pixels, w, h), 0, 0, w, 1, border);
-    FontSet::fill_rect(
-        Canvas::new(&mut pixels, w, h),
-        0,
-        h as i32 - 1,
-        w,
-        1,
-        border,
-    );
-    FontSet::fill_rect(Canvas::new(&mut pixels, w, h), 0, 0, 1, h, border);
-    FontSet::fill_rect(
-        Canvas::new(&mut pixels, w, h),
-        w as i32 - 1,
-        0,
-        1,
-        h,
-        border,
-    );
+    accent_frame(Canvas::new(&mut pixels, w, h), ui_px(2), accent);
 
     let text_y = |top: i32| top + (layout.row_h.saturating_sub(font.height) / 2) as i32 - 1;
     let text_x = (pad + icon_col) as i32;

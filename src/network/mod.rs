@@ -36,7 +36,7 @@ use x11rb::rust_connection::RustConnection;
 use crate::bar::write_pixels;
 use crate::bluetooth::{self, BtDevice, BtState, PendingOp};
 use crate::calendar::{parse_args, CalendarInvocation};
-use crate::clock::{scale_font_px, scale_px};
+use crate::clock::scale_px;
 use crate::config::DEFAULT_CONFIG;
 use crate::font::{Canvas, FontSet, TextPlacement, POPUP_ICON_SIZE};
 use crate::keys::{KeyMap, CLEANMASK, CONTROL, MOD4};
@@ -131,6 +131,13 @@ const FIELD_PAD: u32 = 10;
 const MAX_PASSWORD_LEN: usize = 128;
 const PASSWORD_CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 
+const CHIP_PAD: u32 = 8;
+const CHIP_GAP: u32 = 6;
+const SCREEN_MIN_WIDTH: u32 = 360;
+const LAYOUT_HEIGHT: u32 = 110;
+const KNOB_RADIUS: u32 = 7;
+/// Size of popup text at 1x, as shown next to the text size slider.
+const TEXT_BASE_PX: u32 = 13;
 const TRACK_THICKNESS: u32 = 4;
 const SLIDER_HANDLE_WIDTH: u32 = 1;
 const SLIDER_HANDLE_HEIGHT: u32 = 11;
@@ -142,7 +149,7 @@ fn ui_px(base: u32) -> u32 {
 
 #[inline]
 fn ui_font_px(base: f32) -> f32 {
-    scale_font_px(base, crate::dpi::ui())
+    crate::dpi::font_px(base)
 }
 
 pub const ICON_WIFI: &str = "\u{f05a9}";
@@ -158,6 +165,8 @@ pub const ICON_VOL_HIGH: &str = "\u{f057e}";
 pub const ICON_BRIGHT: &str = "\u{f05a8}";
 /// nf-md-monitor.
 pub const ICON_SCREEN: &str = "\u{f0379}";
+/// nf-md-laptop.
+const ICON_LAPTOP: &str = "\u{f0322}";
 pub const ICON_POWER: &str = "\u{f0425}";
 /// Separator between status items on the root-window status property. A
 /// non-whitespace separator preserves spaces inside connection names while
@@ -620,14 +629,17 @@ enum Kind {
     VolumeHeader,
     MicrophoneHeader,
     BatteryHeader,
-    BrightnessHeader,
     /// Read-only screen-on time under the brightness slider.
-    ScreenTime,
-    ScaleHeader,
-    ScaleSlider,
-    /// A resolution in the screen popup; the current one is `ModeActive`.
-    Mode,
-    ModeActive,
+    /// Monitor name at the top of the screen popup.
+    ScreenHeader,
+    /// Small capitals above a section of the screen popup.
+    Label,
+    /// Stepped text size slider.
+    TextSlider,
+    /// A row of buttons, one per choice.
+    Chips,
+    /// The monitors as they are arranged.
+    Layout,
     KeepMode,
     RevertMode,
     Normal,
@@ -769,6 +781,8 @@ enum PopupAction {
     Power(Power),
     SetOutput(String),
     SetScale(u32),
+    SetTextScale(u32),
+    SelectOutput(String),
     /// `(output, mode, mode to go back to)`.
     SetMode(String, String, String),
     KeepMode,
@@ -939,6 +953,8 @@ struct Panel {
     screen_on: Option<u64>,
     /// UI scale in percent; `None` when `RWM_DPI` fixes it.
     scale: Option<u32>,
+    /// Text size in percent.
+    text: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -946,15 +962,15 @@ enum Target {
     Volume,
     Microphone,
     Brightness,
-    Scale,
+    Text,
 }
 
 fn slider_target(kind: Kind) -> Option<Target> {
     match kind {
         Kind::VolumeHeader | Kind::VolumeSlider => Some(Target::Volume),
         Kind::MicrophoneHeader | Kind::MicrophoneSlider => Some(Target::Microphone),
-        Kind::BrightnessHeader | Kind::BrightnessSlider => Some(Target::Brightness),
-        Kind::ScaleHeader | Kind::ScaleSlider => Some(Target::Scale),
+        Kind::BrightnessSlider => Some(Target::Brightness),
+        Kind::TextSlider => Some(Target::Text),
         _ => None,
     }
 }
@@ -966,6 +982,18 @@ struct Line {
     detail: String,
     kind: Kind,
     id: String,
+    /// The buttons of a `Chips` row, laid out in `columns` equal cells.
+    chips: Vec<Chip>,
+    columns: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Chip {
+    label: String,
+    active: bool,
+    action: PopupAction,
+    /// Where a `Layout` box sits on the desktop.
+    area: Option<(i32, i32, u32, u32)>,
 }
 
 fn line(kind: Kind, icon: &'static str, text: impl Into<String>) -> Line {
@@ -975,6 +1003,8 @@ fn line(kind: Kind, icon: &'static str, text: impl Into<String>) -> Line {
         detail: String::new(),
         kind,
         id: String::new(),
+        chips: Vec::new(),
+        columns: 1,
     }
 }
 
@@ -1041,10 +1071,6 @@ fn live_detail<'a>(l: &'a Line, panel: &Panel) -> Cow<'a, str> {
             .battery
             .map(battery_detail)
             .map_or(Cow::Borrowed(l.detail.as_str()), Cow::Owned),
-        Kind::BrightnessHeader => panel
-            .bright
-            .map(brightness_detail)
-            .map_or(Cow::Borrowed(l.detail.as_str()), Cow::Owned),
         _ => Cow::Borrowed(&l.detail),
     }
 }
@@ -1063,7 +1089,6 @@ fn reserved_detail(l: &Line) -> &str {
     match l.kind {
         Kind::VolumeHeader | Kind::MicrophoneHeader => "100% \u{b7} Muted",
         Kind::BatteryHeader => "100% \u{b7} Not charging",
-        Kind::BrightnessHeader => "100%",
         _ => &l.detail,
     }
 }
@@ -1107,6 +1132,7 @@ pub use self::query::{
 pub use self::cmd::output_with_timeout;
 use self::cmd::{status_with_timeout, stop_child};
 
+pub(crate) use self::popup::accent_frame;
 #[cfg(test)]
 pub(crate) use self::popup::{bt_battery_is_low, draw_bordered_box};
 pub use self::popup::{parse_cli, run, status_label_foreground, status_label_kind, StatusIcon};

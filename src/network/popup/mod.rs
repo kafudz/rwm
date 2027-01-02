@@ -248,60 +248,131 @@ fn run_set_output(id: &str) -> Result<()> {
     Ok(())
 }
 
-fn push_brightness(lines: &mut Vec<Line>, panel: Panel) {
-    if let Some(p) = panel.bright {
-        lines.push(line_detail(
-            Kind::BrightnessHeader,
-            ICON_BRIGHT,
-            "Brightness",
-            brightness_detail(p),
+fn chip(label: impl Into<String>, active: bool, action: PopupAction) -> Chip {
+    Chip {
+        label: label.into(),
+        active,
+        action,
+        area: None,
+    }
+}
+
+fn chip_row(columns: u32, chips: Vec<Chip>) -> Line {
+    Line {
+        chips,
+        columns,
+        ..line(Kind::Chips, "", "")
+    }
+}
+
+fn section(title: &str, id: &str, detail: impl Into<String>) -> Line {
+    let mut row = line_detail(Kind::Label, "", title, detail);
+    row.id = id.to_owned();
+    row
+}
+
+/// The screen popup. `selected` is the index in `outputs` being configured.
+fn screen_lines(
+    panel: Panel,
+    outputs: &[crate::display::Output],
+    selected: Option<usize>,
+) -> Vec<Line> {
+    let output = selected.and_then(|index| outputs.get(index));
+    let several = outputs.len() > 1;
+    let choose = |index: usize, out: &crate::display::Output, label: String| {
+        chip(
+            label,
+            Some(index) == selected,
+            PopupAction::SelectOutput(out.name.clone()),
+        )
+    };
+
+    let mut header = line_detail(
+        Kind::ScreenHeader,
+        ICON_SCREEN,
+        output.map_or("Display", |o| o.name.as_str()),
+        panel
+            .screen_on
+            .map(|s| format!("SCREEN ON {}", crate::screen_time::format(s).to_uppercase()))
+            .unwrap_or_default(),
+    );
+    if several {
+        header.chips = outputs
+            .iter()
+            .enumerate()
+            .map(|(index, out)| {
+                let built_in = ["eDP", "LVDS", "DSI"]
+                    .iter()
+                    .any(|prefix| out.name.starts_with(prefix));
+                let icon = if built_in { ICON_LAPTOP } else { ICON_SCREEN };
+                choose(index, out, icon.to_owned())
+            })
+            .collect();
+    }
+    let mut lines = vec![header];
+
+    if let Some(percent) = panel.bright {
+        lines.push(section(
+            "BRIGHTNESS",
+            "brightness",
+            brightness_detail(percent),
         ));
         lines.push(line(Kind::BrightnessSlider, "", ""));
     }
-    if let Some(seconds) = panel.screen_on {
-        lines.push(line_detail(
-            Kind::ScreenTime,
-            ICON_SCREEN,
-            "Screen on",
-            crate::screen_time::format(seconds),
-        ));
+    lines.push(section("TEXT SIZE", "text", ""));
+    lines.push(line(Kind::TextSlider, "", ""));
+    if let Some(scale) = panel.scale {
+        lines.push(section("SCALE", "", ""));
+        let chips: Vec<Chip> = (crate::display::SCALE_MIN..=crate::display::SCALE_MAX)
+            .step_by(crate::display::SCALE_STEP as usize)
+            .map(|percent| {
+                chip(
+                    format!("{}\u{d7}", f64::from(percent) / 100.0),
+                    percent == scale,
+                    PopupAction::SetScale(percent),
+                )
+            })
+            .collect();
+        lines.push(chip_row(chips.len() as u32, chips));
     }
-}
-
-fn push_scale(lines: &mut Vec<Line>, panel: Panel) {
-    if let Some(percent) = panel.scale {
-        lines.push(line_detail(
-            Kind::ScaleHeader,
-            ICON_SCREEN,
-            "UI scale",
-            format!("{percent}%"),
-        ));
-        lines.push(line(Kind::ScaleSlider, "", ""));
+    if let Some(output) = output {
+        let current = output.current.as_deref().unwrap_or_default();
+        lines.push(section("RESOLUTION", "", current.replace('x', "\u{d7}")));
+        for row in output.offered_modes().chunks(4) {
+            let chips = row
+                .iter()
+                .map(|&mode| {
+                    chip(
+                        crate::display::short_mode(mode),
+                        mode == current,
+                        PopupAction::SetMode(
+                            output.name.clone(),
+                            mode.to_owned(),
+                            current.to_owned(),
+                        ),
+                    )
+                })
+                .collect();
+            lines.push(chip_row(4, chips));
+        }
     }
-}
-
-/// The resolution list for `output`. Each row's id is `output\tmode`.
-fn mode_lines(output: &crate::display::Output) -> Vec<Line> {
-    let mut lines = vec![line_detail(
-        Kind::OutputHeader,
-        ICON_SCREEN,
-        "Resolution",
-        output.name.clone(),
-    )];
-    for mode in output.offered_modes() {
-        let kind = if output.current.as_deref() == Some(mode) {
-            Kind::ModeActive
-        } else {
-            Kind::Mode
-        };
-        let icon = if kind == Kind::ModeActive {
-            ICON_CHECK
-        } else {
-            " " // keeps the text aligned with the ticked row
-        };
-        let mut row = line(kind, icon, mode);
-        row.id = format!("{}\t{mode}", output.name);
-        lines.push(row);
+    let boxes: Vec<Chip> = outputs
+        .iter()
+        .enumerate()
+        .filter_map(|(index, out)| {
+            let ((x, y), (w, h)) = (out.origin?, out.size?);
+            Some(Chip {
+                area: Some((x, y, w, h)),
+                ..choose(index, out, out.name.clone())
+            })
+        })
+        .collect();
+    if several && !boxes.is_empty() {
+        lines.push(section("LAYOUT", "", ""));
+        lines.push(Line {
+            chips: boxes,
+            ..line(Kind::Layout, "", "")
+        });
     }
     lines
 }
@@ -322,7 +393,7 @@ fn push_battery(lines: &mut Vec<Line>, panel: Panel) {
 }
 
 fn push_power(lines: &mut Vec<Line>) {
-    lines.push(line(Kind::PowerHeader, ICON_POWER, "Power"));
+    lines.push(line(Kind::PowerHeader, ICON_POWER, "Actions"));
     lines.push(line(Kind::PowerButtons, "", ""));
 }
 
@@ -332,7 +403,7 @@ fn push_network(
     aps: &[AccessPoint],
     panel: Panel,
 ) {
-    lines.push(line(Kind::Header, ICON_GLOBE, "Network"));
+    lines.push(line(Kind::Header, ICON_GLOBE, "Connections"));
     match devices {
         None => lines.push(line(
             Kind::Dim,
@@ -450,8 +521,7 @@ fn build_popup(
             }
         }
         PopupMode::Screen => {
-            push_brightness(&mut lines, panel);
-            push_scale(&mut lines, panel);
+            lines = screen_lines(panel, &[], None);
             if lines.is_empty() {
                 lines.push(line(Kind::Dim, "", "Brightness control unavailable"));
             }
@@ -460,7 +530,47 @@ fn build_popup(
             push_power(&mut lines);
         }
     }
+    if mode != PopupMode::Screen {
+        lines.insert(0, header(mode, devices, panel, outputs));
+    }
     lines
+}
+
+/// The title block of a popup: a large icon, its name and its state.
+fn header(mode: PopupMode, devices: Option<&[Device]>, panel: Panel, outputs: &[Output]) -> Line {
+    let (icon, title, state) = match mode {
+        PopupMode::Network => {
+            let connected = devices
+                .into_iter()
+                .flatten()
+                .find(|d| d.state.starts_with("connected"));
+            let state = match connected {
+                Some(d) if !d.connection.is_empty() && d.connection != "--" => {
+                    format!("CONNECTED \u{b7} {}", d.connection)
+                }
+                Some(_) => "CONNECTED".to_owned(),
+                None => "NOT CONNECTED".to_owned(),
+            };
+            (ICON_GLOBE, "Network", state)
+        }
+        PopupMode::Volume => {
+            let state = outputs
+                .iter()
+                .find(|o| o.active)
+                .map(|o| o.label.to_uppercase())
+                .unwrap_or_default();
+            (ICON_SPEAKER, "Sound", state)
+        }
+        PopupMode::System => {
+            let (icon, state) = panel.battery.map_or((ICON_POWER, String::new()), |b| {
+                let state = if b.charging { "CHARGING" } else { "ON BATTERY" };
+                (battery_icon(b), state.to_owned())
+            });
+            (icon, "Battery", state)
+        }
+        PopupMode::Screen | PopupMode::Power => (ICON_POWER, "Power", "SESSION".to_owned()),
+    };
+    line_detail(Kind::ScreenHeader, icon, title, state)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -518,6 +628,7 @@ pub use self::cli::{parse_cli, run};
 #[cfg(test)]
 pub(crate) use self::loops::bt_battery_is_low;
 use self::loops::build_bluetooth_lines;
+pub(crate) use self::render::accent_frame;
 #[cfg(test)]
 pub(crate) use self::render::draw_bordered_box;
 use self::render::*;
@@ -536,12 +647,12 @@ mod tests {
             wifi_enabled: None,
             screen_on: Some(3600),
             scale: Some(125),
+            text: 100,
         };
         let power = build_popup(PopupMode::Power, None, &[], panel, &[], None, None);
         assert!(power.iter().all(|line| !matches!(
             line.kind,
-            Kind::BrightnessHeader
-                | Kind::BrightnessSlider
+            Kind::BrightnessSlider
                 | Kind::BatteryHeader
                 | Kind::BatteryBar
                 | Kind::BatteryEstimate
@@ -551,16 +662,15 @@ mod tests {
         assert!(power.iter().any(|line| line.kind == Kind::PowerButtons));
 
         let system = build_popup(PopupMode::System, None, &[], panel, &[], None, None);
-        assert!(system.iter().all(|line| !matches!(
-            line.kind,
-            Kind::BrightnessHeader | Kind::BrightnessSlider | Kind::ScreenTime
-        )));
+        assert!(system
+            .iter()
+            .all(|line| !matches!(line.kind, Kind::BrightnessSlider | Kind::TextSlider)));
         let screen = build_popup(PopupMode::Screen, None, &[], panel, &[], None, None);
         for kind in [
-            Kind::BrightnessHeader,
+            Kind::ScreenHeader,
             Kind::BrightnessSlider,
-            Kind::ScreenTime,
-            Kind::ScaleSlider,
+            Kind::TextSlider,
+            Kind::Chips,
         ] {
             assert!(screen.iter().any(|line| line.kind == kind));
         }
@@ -569,5 +679,36 @@ mod tests {
         assert!(system
             .iter()
             .all(|line| !matches!(line.kind, Kind::PowerHeader | Kind::PowerButtons)));
+    }
+}
+
+#[cfg(test)]
+mod screen_tests {
+    use super::*;
+
+    #[test]
+    fn two_monitors_get_a_switcher_and_a_layout() {
+        let outputs = crate::display::parse_outputs(
+            "eDP-1 connected primary 1920x1080+0+0\n   1920x1080 60.0*\n\
+             DP-1 connected 2560x1440+1920+0\n   2560x1440 60.0*\n",
+        );
+        let panel = Panel {
+            vol: None,
+            mic: None,
+            bright: None,
+            battery: None,
+            wifi_enabled: None,
+            screen_on: None,
+            scale: Some(100),
+            text: 100,
+        };
+        let lines = screen_lines(panel, &outputs, Some(1));
+        assert_eq!(lines[0].text, "DP-1");
+        assert_eq!(lines[0].chips.len(), 2);
+        assert!(lines[0].chips[1].active);
+        assert!(lines.iter().any(|l| l.kind == Kind::Layout));
+        let single = screen_lines(panel, &outputs[..1], Some(0));
+        assert!(single[0].chips.is_empty());
+        assert!(single.iter().all(|l| l.kind != Kind::Layout));
     }
 }

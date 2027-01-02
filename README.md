@@ -117,11 +117,15 @@ short-lived child, so no external menu/dmenu binary is required:
   status shows the active Wi-Fi/ethernet connection name next to its icon.
 - **Volume** (click the volume icon): output device and
   volume controls.
-- **Screen** (click the screen icon): brightness, screen-on time, a UI scale
-  slider (100–200%, applied when released; rwm restarts in place and apps pick
-  it up when next started) and the monitor's resolutions. A new resolution is
-  undone after 15 s unless you keep it; kept ones are restored at startup. Both
-  choices are stored in `~/.config/rwm/`. `RWM_DPI` overrides the slider.
+- **Screen** (click the screen icon): monitor name and screen-on time,
+  brightness, a stepped **text size** slider (0.75×–2×, text only; it replaces
+  an `Xft.dpi` set in your own X resources), **scale** buttons (1×–2×, the whole
+  interface) and the monitor's resolutions. With more than one monitor, pick
+  which to configure from the header or the layout diagram (the diagram does not
+  move monitors). Text size and scale restart rwm in place; apps pick them up
+  when next started. A new resolution is undone after 15 s unless you keep it;
+  kept ones are restored at startup. Choices are stored in `~/.config/rwm/`.
+  `RWM_DPI` overrides the scale buttons.
 - **Battery** (click the battery icon): battery state.
 - **Power** (click the power button, right of the clock): lock, log out, reboot, and
   shut down.
