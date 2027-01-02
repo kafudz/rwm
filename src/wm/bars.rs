@@ -192,10 +192,7 @@ impl Wm {
                 if !self.tag_is_drawn(mon_idx, 1u32 << i, occupied) {
                     continue;
                 }
-                let w = self
-                    .bar
-                    .workspace_text_width(label)
-                    .saturating_add(self.bar.workspace_lrpad());
+                let w = self.bar.tag_width(label);
                 if inside((cursor, w)) {
                     return Some((cursor, w));
                 }

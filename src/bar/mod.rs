@@ -359,11 +359,15 @@ impl Bar {
         )
     }
 
-    /// Width of workspace/tag text, honouring the workspace font size.
-    /// Side of the square card behind the selected tag.
+    /// Side of the square card behind the selected or hovered tag.
     pub(crate) fn tag_card_side(&self) -> u32 {
         self.height
             .saturating_sub(self.scaled_px(TAG_CARD_INSET) * 2)
+    }
+
+    /// Centered square card for the tag occupying slot `(x, width)`.
+    pub(crate) fn tag_card_rect(&self, x: i32, width: u32) -> Rect {
+        self::layout::tag_card_rect(x, width, self.height, self.tag_card_side())
     }
 
     /// Width of one tag in the bar: room for its label and for the card.

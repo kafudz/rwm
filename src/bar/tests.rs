@@ -755,6 +755,20 @@ fn highlight_leaves_equal_gaps_and_rounds_the_corners() {
 }
 
 #[test]
+fn tag_card_is_a_centered_square_matching_workspace_cards() {
+    // A wide label slot centers the same square card used by selected and
+    // hovered workspaces; a narrow slot clamps the square instead of overflowing.
+    assert_eq!(
+        super::layout::tag_card_rect(10, 30, 36, 28),
+        crate::util::Rect::new(11, 4, 28, 28)
+    );
+    assert_eq!(
+        super::layout::tag_card_rect(0, 20, 36, 28),
+        crate::util::Rect::new(0, 8, 20, 20)
+    );
+}
+
+#[test]
 fn hover_highlight_uses_a_3px_rectangular_corner_radius() {
     use super::draw::{blend_round_rect, HIGHLIGHT_RADIUS};
     assert_eq!(HIGHLIGHT_RADIUS, 3);

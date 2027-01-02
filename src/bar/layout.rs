@@ -170,6 +170,19 @@ where
     external.saturating_add(between).saturating_add(modules)
 }
 
+/// Centered square card inside a tag's horizontal slot. Used by both the
+/// selected/urgent workspace card and the hover highlight so they share the
+/// exact same size and position.
+pub(crate) fn tag_card_rect(x: i32, width: u32, height: u32, side: u32) -> Rect {
+    let side = side.min(width);
+    Rect::new(
+        x.saturating_add(((width - side) / 2) as i32),
+        (height.saturating_sub(side) / 2) as i32,
+        side,
+        side.min(height),
+    )
+}
+
 /// Width of the visible left prefix (tags and layout symbol). Each hidden
 /// module contributes zero, matching drawing and click hit-testing.
 pub(crate) fn visible_prefix_width<I>(

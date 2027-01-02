@@ -194,6 +194,33 @@ fn take_focus_is_sent_only_to_clients_that_ask_for_it() {
 
 #[test]
 #[ignore = "needs an X server"]
+fn bar_hover_spans_match_tag_slots() {
+    let wm = wm();
+    let mon = wm.focused_monitor;
+    let occupied = wm.occupied_tags(mon);
+    let mut cursor = wm.bar.menu_button_width(wm.config) as i32;
+    let mut checked = 0;
+    for (i, label) in wm.config.tags.iter().enumerate() {
+        if !wm.tag_is_drawn(mon, 1u32 << i, occupied) {
+            continue;
+        }
+        let width = wm.bar.tag_width(label);
+        for x in [cursor, cursor + width as i32 - 1] {
+            assert_eq!(wm.hover_span(mon, x), Some((cursor, width)));
+        }
+        assert_ne!(
+            wm.hover_span(mon, cursor + width as i32),
+            Some((cursor, width)),
+            "hover leaked past tag {i}"
+        );
+        cursor += width as i32;
+        checked += 1;
+    }
+    assert!(checked > 0);
+}
+
+#[test]
+#[ignore = "needs an X server"]
 fn long_status_text_never_covers_the_fixed_controls() {
     let mut wm = wm();
     let mon = wm.focused_monitor;

@@ -88,6 +88,7 @@ struct DrawState<'a> {
     active_popup: Option<PopupAnchor>,
     status_slot: u32,
     title_right: i32,
+    hover: Option<(i32, u32)>,
 }
 
 impl Bar {
@@ -194,15 +195,18 @@ impl Bar {
             active_popup,
             status_slot,
             title_right,
+            hover,
         };
 
         let mut x = 0i32;
         if config.theme.show_launcher {
             state.draw_menu_button(&mut x);
         }
-        if config.theme.show_tags {
-            state.draw_tags(&mut x);
-        }
+        let hover_over_tag = if config.theme.show_tags {
+            state.draw_tags(&mut x)
+        } else {
+            false
+        };
         if config.theme.show_layout {
             state.draw_layout_symbol(&mut x);
         }
@@ -219,8 +223,10 @@ impl Bar {
             .theme
             .show_launcher
             .then(|| (0, self.menu_button_width(config)));
-        // The open item and the hovered one get a slightly rounded rectangular
-        // highlight behind them.
+        // The open item and non-tag hovered items get a slightly rounded
+        // rectangular highlight behind them. Workspace hover uses its square
+        // card directly inside `draw_tags`.
+        let hover = if hover_over_tag { None } else { hover };
         let open = popup_overline_span(active_popup, clock_span, launcher_span, status_span);
         for (span, alpha) in [(open, OPEN_ALPHA), (hover, HOVER_ALPHA)] {
             if let Some((hx, hw)) = span {
@@ -342,9 +348,12 @@ impl DrawState<'_> {
         *x_out += self.bar.menu_button_width(self.config) as i32;
     }
 
-    fn draw_tags(&mut self, x_out: &mut i32) {
+    /// Returns whether the pointer is hovering a tag (whose card is drawn
+    /// here instead of the generic rectangular bar highlight).
+    fn draw_tags(&mut self, x_out: &mut i32) -> bool {
         let c = self.c;
         let mut x = *x_out;
+        let mut hovered_any = false;
         for (i, &label) in self.config.tags.iter().enumerate() {
             let w = self.bar.tag_width(label);
             let mask = 1u32 << i;
@@ -356,14 +365,11 @@ impl DrawState<'_> {
             // Urgent tags blink: the caller flips `urgent_visible` once a
             // second.
             let urgent = self.urgent_visible && self.urgent & mask != 0;
-            // The card behind the selected tag is a square with small corners.
-            let side = self.bar.tag_card_side().min(w);
-            let card = Rect::new(
-                x.saturating_add(((w - side) / 2) as i32),
-                (self.height.saturating_sub(side) / 2) as i32,
-                side,
-                side.min(self.height),
-            );
+            let hovered = self.hover == Some((x, w));
+            hovered_any |= hovered;
+            // The card behind the selected, urgent or hovered tag is a square
+            // with small corners, centered in the tag's slot.
+            let card = self.bar.tag_card_rect(x, w);
             let face = if urgent {
                 Some(URGENT)
             } else if selected {
@@ -379,6 +385,16 @@ impl DrawState<'_> {
                     self.bar.scaled_px(HIGHLIGHT_RADIUS),
                     face,
                     255,
+                );
+            }
+            if hovered {
+                blend_round_rect(
+                    self.pixels,
+                    (self.width, self.height),
+                    card,
+                    self.bar.scaled_px(HIGHLIGHT_RADIUS),
+                    0x00ff_ffff,
+                    HOVER_ALPHA,
                 );
             }
             let fg = if selected || urgent {
@@ -433,6 +449,7 @@ impl DrawState<'_> {
             x += w as i32;
         }
         *x_out = x;
+        hovered_any
     }
 
     fn draw_layout_symbol(&mut self, x_out: &mut i32) {
