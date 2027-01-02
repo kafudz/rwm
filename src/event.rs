@@ -453,7 +453,6 @@ fn handle_button(
                 return;
             }
         }
-        let lrpad = wm.bar.workspace_lrpad();
         let occupied = wm.occupied_tags(idx);
         let mut cursor = 0i32;
         let mut tag_mask = 0u32;
@@ -473,7 +472,7 @@ fn handle_button(
                     continue;
                 }
                 // Uses TEXTW(), which is the Xft text extent plus lrpad.
-                let w = wm.bar.workspace_text_width(label) + lrpad;
+                let w = wm.bar.tag_width(label);
                 if x >= cursor && x < cursor + w as i32 {
                     region = Some(Click::TagBar);
                     tag_mask = 1 << i;

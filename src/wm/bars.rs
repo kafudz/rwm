@@ -56,11 +56,7 @@ impl Wm {
             .iter()
             .enumerate()
             .filter(|&(i, _)| self.tag_is_drawn(mon_idx, 1u32 << i, occupied))
-            .map(|(_, label)| {
-                self.bar
-                    .workspace_text_width(label)
-                    .saturating_add(self.bar.workspace_lrpad())
-            });
+            .map(|(_, label)| self.bar.tag_width(label));
         let symbol = monitor.layout().symbol();
         let menu = self.bar.menu_button_width(self.config) as i32;
         menu + crate::bar::visible_prefix_width(
@@ -100,6 +96,11 @@ impl Wm {
             .filter(|c| c.monitor == mon_idx && c.is_visible_on(mon.selected_tags))
             .map(|c| (c.title.as_str(), c.class.as_str()))
             .unwrap_or(("", ""));
+        let focused_tags = self
+            .focused_client()
+            .and_then(|k| self.clients.get(k))
+            .filter(|c| c.monitor == mon_idx)
+            .map_or(0, |c| c.tags);
         let network_span = self.network_span(mon_idx);
         let active_popup = self
             .active_popup
@@ -136,6 +137,7 @@ impl Wm {
             config,
             occupied,
             urgent,
+            focused_tags,
             hide_vacant: self.hide_vacant_tags,
             urgent_visible: self.urgent_blink,
             systray_width,

@@ -47,7 +47,7 @@ physical size when it starts, and publishes it as `Xft.dpi` for applications. To
 choose it yourself, set `Xft.dpi` in `~/.Xresources` or set `RWM_DPI`.
 
 rwm's own bar, popups and notifications do not follow that value: they stay at 96
-DPI (a 34 px bar) on every screen. Set `RWM_DPI` (for example `120`) to enlarge
+DPI (a 36 px bar) on every screen. Set `RWM_DPI` (for example `120`) to enlarge
 them too.
 
 ### Opening folders from a browser

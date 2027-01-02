@@ -6,14 +6,10 @@ use crate::util::{clamp_u16, Rect};
 
 const PILL_INSET_X: u32 = 2;
 const PILL_INSET_Y: u32 = 4;
-const PILL_RADIUS: u32 = 6;
 /// Hover/open highlight corners are a slightly rounded rectangle, not a pill.
 pub(super) const HIGHLIGHT_RADIUS: u32 = 3;
-const SELECTED_ALPHA: u8 = 52;
 const OPEN_ALPHA: u8 = 52;
 const HOVER_ALPHA: u8 = 30;
-/// Digits of workspaces without windows.
-const DIMMED: u32 = 0x007c_7f86;
 const URGENT: u32 = 0x00d9_4a46;
 
 /// Everything `Bar::draw` needs besides the bar itself. The bar issues no
@@ -24,6 +20,8 @@ pub struct BarDraw<'a> {
     pub monitor: &'a Monitor,
     pub config: &'a Config,
     pub occupied: u32,
+    /// Tags of the focused window, whose occupancy square is filled.
+    pub focused_tags: u32,
     pub urgent: u32,
     pub hide_vacant: bool,
     pub urgent_visible: bool,
@@ -75,6 +73,7 @@ struct DrawState<'a> {
     monitor: &'a Monitor,
     config: &'a Config,
     occupied: u32,
+    focused_tags: u32,
     urgent: u32,
     hide_vacant: bool,
     urgent_visible: bool,
@@ -100,6 +99,7 @@ impl Bar {
             monitor,
             config,
             occupied,
+            focused_tags,
             urgent,
             hide_vacant,
             urgent_visible,
@@ -179,6 +179,7 @@ impl Bar {
             monitor,
             config,
             occupied,
+            focused_tags,
             urgent,
             hide_vacant,
             urgent_visible,
@@ -345,7 +346,7 @@ impl DrawState<'_> {
         let c = self.c;
         let mut x = *x_out;
         for (i, &label) in self.config.tags.iter().enumerate() {
-            let w = self.bar.workspace_text_width(label) + self.wlrpad;
+            let w = self.bar.tag_width(label);
             let mask = 1u32 << i;
             let selected = self.monitor.selected_tags & mask != 0;
             let occupied = self.occupied & mask != 0;
@@ -355,47 +356,77 @@ impl DrawState<'_> {
             // Urgent tags blink: the caller flips `urgent_visible` once a
             // second.
             let urgent = self.urgent_visible && self.urgent & mask != 0;
-            if let Some(bg) = self.config.theme.tags_bg {
-                FontSet::fill_rect(
-                    Canvas::new(&mut *self.pixels, self.width, self.height),
-                    x,
-                    0,
-                    w,
-                    self.height,
-                    bg,
-                );
-            }
-            if urgent {
-                self.bar
-                    .pill(self.pixels, self.width, self.height, x, w, URGENT, 255);
+            // The card behind the selected tag is a square with small corners.
+            let side = self.bar.tag_card_side().min(w);
+            let card = Rect::new(
+                x.saturating_add(((w - side) / 2) as i32),
+                (self.height.saturating_sub(side) / 2) as i32,
+                side,
+                side.min(self.height),
+            );
+            let face = if urgent {
+                Some(URGENT)
             } else if selected {
-                self.bar.pill(
+                Some(c.sel_bg & 0x00ff_ffff)
+            } else {
+                None
+            };
+            if let Some(face) = face {
+                blend_round_rect(
                     self.pixels,
-                    self.width,
-                    self.height,
-                    x,
-                    w,
-                    0x00ff_ffff,
-                    SELECTED_ALPHA,
+                    (self.width, self.height),
+                    card,
+                    self.bar.scaled_px(HIGHLIGHT_RADIUS),
+                    face,
+                    255,
                 );
             }
-            // Empty workspaces are dimmed; ones with windows are bright.
-            let fg = if selected || occupied || urgent {
+            let fg = if selected || urgent {
                 c.sel_fg
             } else {
-                self.config.theme.tags_fg.unwrap_or(DIMMED)
+                self.config.theme.tags_fg.unwrap_or(c.norm_fg)
             };
+            let label_w = self.bar.workspace_text_width(label);
             self.wfont.draw_text(
                 Canvas::new(&mut *self.pixels, self.width, self.height),
                 TextPlacement {
                     x,
                     y: 0,
                     width: w,
-                    lpad: self.wlrpad / 2,
+                    lpad: w.saturating_sub(label_w) / 2,
                 },
                 label,
                 fg,
             );
+            // A small square marks a tag with windows: filled when it holds
+            // the focused one, outlined otherwise.
+            if occupied {
+                let inset = (self.wlrpad / 9).max(1) as i32 + 1;
+                let size = (self.wlrpad / 6 + 2).max(2);
+                let filled = self.is_selected && self.focused_tags & mask != 0;
+                let (left, top) = (card.x + inset, card.y + inset);
+                let far = size as i32 - 1;
+                let edges = if filled {
+                    vec![(left, top, size, size)]
+                } else {
+                    vec![
+                        (left, top, size, 1),
+                        (left, top + far, size, 1),
+                        (left, top, 1, size),
+                        (left + far, top, 1, size),
+                    ]
+                };
+                for (ex, ey, ew, eh) in edges {
+                    FontSet::fill_rect(
+                        Canvas::new(&mut *self.pixels, self.width, self.height),
+                        ex,
+                        ey,
+                        ew,
+                        eh,
+                        fg,
+                    );
+                }
+            }
             if selected {
                 self.underline_box(x, w);
             }
@@ -726,36 +757,6 @@ impl DrawState<'_> {
 }
 
 impl Bar {
-    /// A rounded highlight behind the item at `x..x + w`, with the same gap
-    /// above and below.
-    #[allow(clippy::too_many_arguments)]
-    fn pill(
-        &self,
-        pixels: &mut [u32],
-        width: u32,
-        height: u32,
-        x: i32,
-        w: u32,
-        color: u32,
-        alpha: u8,
-    ) {
-        let inset_y = self.scaled_px(PILL_INSET_Y).min(height / 4);
-        let inset_x = self.scaled_px(PILL_INSET_X).min(w / 4);
-        blend_round_rect(
-            pixels,
-            (width, height),
-            Rect::new(
-                x.saturating_add(inset_x as i32),
-                inset_y as i32,
-                w - 2 * inset_x,
-                height - 2 * inset_y,
-            ),
-            self.scaled_px(PILL_RADIUS),
-            color,
-            alpha,
-        );
-    }
-
     fn highlight(&self, pixels: &mut [u32], width: u32, height: u32, x: i32, w: u32, alpha: u8) {
         let inset_y = self.scaled_px(PILL_INSET_Y).min(height / 4);
         let inset_x = self.scaled_px(PILL_INSET_X).min(w / 4);

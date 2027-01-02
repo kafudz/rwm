@@ -123,6 +123,8 @@ pub(super) struct PrefixSpansInput {
     pub(super) network_x: Option<i32>,
     pub(super) status_x: i32,
     pub(super) left_pad: u32,
+    /// Space inside a status cell before its icon.
+    pub(super) label_pad: u32,
     pub(super) caps_launcher_gap: u32,
     pub(super) launcher_network_gap: u32,
     /// Visible Caps Lock cell width; zero when Caps Lock is inactive or the
@@ -236,6 +238,7 @@ pub(super) fn status_icon_prefix_spans_for(
         network_x,
         status_x,
         left_pad,
+        label_pad,
         caps_launcher_gap,
         launcher_network_gap,
         caps_size,
@@ -269,10 +272,15 @@ pub(super) fn status_icon_prefix_spans_for(
         }
     } else if tray_width > 1 {
         // No launcher: the tray still sits between Caps Lock and the status
-        // cluster, using the control-to-status gap as its outer spacing.
+        // cluster. Its window already ends with one icon gap, so it reaches to
+        // the first status icon and the gap seen is exactly that one.
         clamp(caps_tray_gap)
             .saturating_add(clamp(tray_width))
-            .saturating_add(clamp(launcher_network_gap))
+            .saturating_sub(if network_x.is_some() {
+                clamp(label_pad)
+            } else {
+                0
+            })
     } else {
         clamp(launcher_network_gap)
     };

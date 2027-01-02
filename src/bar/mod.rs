@@ -61,6 +61,8 @@ pub const STATUS_GAP: u32 = 7;
 pub const MODULE_GAP: u32 = 5;
 
 /// Horizontal inset inside each textual status control at 96 DPI.
+/// Space above and below the selected tag's card.
+const TAG_CARD_INSET: u32 = 4;
 const STATUS_LABEL_PAD_X: u32 = 5;
 /// Minimum space between a status icon and its trailing value (for example
 /// `50%`); the rendered gap grows to at least one font space.
@@ -358,6 +360,18 @@ impl Bar {
     }
 
     /// Width of workspace/tag text, honouring the workspace font size.
+    /// Side of the square card behind the selected tag.
+    pub(crate) fn tag_card_side(&self) -> u32 {
+        self.height
+            .saturating_sub(self.scaled_px(TAG_CARD_INSET) * 2)
+    }
+
+    /// Width of one tag in the bar: room for its label and for the card.
+    pub fn tag_width(&self, label: &str) -> u32 {
+        let text = self.workspace_text_width(label) + self.workspace_font().height;
+        text.max(self.tag_card_side() + self.scaled_px(TAG_CARD_INSET))
+    }
+
     pub fn workspace_text_width(&self, text: &str) -> u32 {
         self.workspace_font().text_width(text)
     }
@@ -462,6 +476,7 @@ impl Bar {
             network_x: network_span.map(|(nx, _)| nx),
             status_x,
             left_pad: self.status_label_left_pad(),
+            label_pad: self.status_label_pad_x(),
             caps_launcher_gap: self.scaled_px(LAUNCHER_GAP),
             launcher_network_gap: self.scaled_px(LAUNCHER_NETWORK_GAP),
             caps_size,
